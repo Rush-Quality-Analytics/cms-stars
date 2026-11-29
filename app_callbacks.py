@@ -3,7 +3,7 @@ interacts with it). They are registered with Dash through the dash.callback
 decorator, so importing this module is enough to register them."""
 
 from dash import callback, ctx
-from dash import dcc
+from dash import dcc, html
 from dash.dependencies import Input, Output, State
 from dash import dash_table
 from dash.exceptions import PreventUpdate
@@ -26,6 +26,7 @@ import textwrap
 import what_if_fxn
 import features
 import leverage
+import explain
 
 leverage.warm_up()   # compute the engine baselines for the improvement path in the background
 
@@ -163,6 +164,7 @@ MODALS = [
     ("modal-centered3",       "open-centered3",       "close-centered3",       False),
     ("modal-centered4",       "open-centered4",       "close-centered4",       False),
     ("modal-leverage",        "open-leverage",        "close-leverage",        True),
+    ("modal-explain",         "open-explain",         "close-explain",         True),
 ]
 
 
@@ -2824,3 +2826,439 @@ def confirm_leverage_path(n_clicks, store, filtered_hospitals):
         verdict = (" The target of " + str(store['target']) + " stars is " +
                    ("reached." if float(found.group(1)) >= store['target'] else "not reached."))
     return "What-if engine result: " + star_txt + ", " + score_txt + "." + verdict
+
+
+
+##############################   Explain performance changes   #####################################
+
+def _yl(yr):
+    """Year label for the Explain pop-up: the year alone (2027 results are understood to be predictions)."""
+    return str(int(yr))
+
+
+EXPLAIN_SECTION_STYLE = {'backgroundColor': '#4d4d4d', 'color': 'white', 'fontSize': 16,
+                         'padding': '15px 20px 15px 20px', 'margin-top': '20px'}
+STD_SCORE_NOTE = ("Standardized score: the hospital's score on a measure, expressed in standard "
+                  "deviations from the national average for that year (0 = average; above 0 = better "
+                  "than average, for every measure). Patient-survey measures were reported as star "
+                  "ratings before 2026 and as linear scores from 2026; standardizing puts both on the "
+                  "same scale.")
+
+
+def _n(k, noun):
+    """'1 measure', '3 measures'."""
+    return str(k) + " " + noun + ("" if k == 1 else "s")
+
+
+def _short_name(m):
+    """Short name for measure m: the code its label starts with (e.g., 'OP-13', 'PSI-04');
+    for mortality, readmission and hip/knee complication measures, the CMS measure ID
+    (e.g., 'MORT-30-AMI', 'READM-30-COPD'); otherwise the label (e.g., 'CAUTI')."""
+    label, domain = explain.MEASURE_INFO[m]
+    code = re.match(r'^([A-Z][A-Za-z0-9 \-]*?\d+[a-z]?)[:,]\s', label)
+    if code:
+        return code.group(1)
+    if domain in ('Mortality', 'Readmission') or m == 'COMP_HIP_KNEE':
+        return m.replace('_', '-')
+    return label
+
+
+def _join(names):
+    """'A', 'A and B', 'A, B and C'."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _executive_summary(res, pnum, cur_yr):
+    """Sentences giving the gist of parts 1 (retired, then new measures)."""
+    sentences = []
+    for kind in ['retired', 'new']:
+        g = res[kind]
+        if not g['measures']:
+            continue
+        word = "retired" if kind == 'retired' else "new"
+        if kind == 'new':
+            if not g['rows']:
+                sentences.append("It had no scores on the new measures, so adding them likely had little effect.")
+                continue
+            sentences += _effect_sentences(g['rows'], 'new', None, pnum, cur_yr - 1, cur_yr)
+            continue
+        for well in (True, False):
+            names = [_short_name(r['measure']) for r in g['rows'] if r['did_well'] == well]
+            if not names:
+                continue
+            one = len(names) == 1
+            if kind == 'retired' and well:
+                sentences.append("Losing " + _join(names) + " hurt the summary score because the hospital "
+                                 "historically did well on " + ("it." if one else "them."))
+            elif kind == 'retired':
+                sentences.append("Losing " + _join(names) + " helped the summary score because the hospital "
+                                 "historically did not do well on " + ("it." if one else "them."))
+            elif well:
+                sentences.append("Adding " + _join(names) + " (" + ("a new measure" if one else "new measures") +
+                                 " it does well on) likely helped the summary score.")
+            else:
+                sentences.append("Adding " + _join(names) + " likely hurt the summary score because the hospital "
+                                 "does not do well on " + ("it." if one else "them."))
+        if not g['rows']:
+            sentences.append("It had no scores on the " + word + " measures, so " +
+                             ("losing" if kind == 'retired' else "adding") + " them likely had little effect.")
+    return sentences
+
+
+REPORT_TABLE_MAX_ROWS = 5         # more rows than this -> table scrolls vertically
+REPORT_TABLE_SCROLL_HEIGHT = '350px'   # height of a scrolling table (about 5 rows); tune by eye
+
+
+def _report_table(data):
+    """Table for the Explain report. With more than REPORT_TABLE_MAX_ROWS rows it scrolls
+    vertically, with the column labels frozen at the top. The labels are frozen with CSS
+    (position: sticky) rather than Dash's fixed_rows, which makes tables with wrapped,
+    uneven rows jump when scrolled to the bottom."""
+    extra = {}
+    if len(data) > REPORT_TABLE_MAX_ROWS:
+        extra = dict(style_table={'maxHeight': REPORT_TABLE_SCROLL_HEIGHT, 'overflowY': 'auto'},
+                     css=[{'selector': 'th', 'rule': 'position: sticky; top: 0; z-index: 2;'}])
+    return dash_table.DataTable(
+        data=data,
+        columns=[{'name': c, 'id': c} for c in data[0].keys()],
+        style_cell={'textAlign': 'left', 'whiteSpace': 'normal', 'height': 'auto', 'padding': '5px'},
+        **DARK_TABLE_STYLE,
+        **extra,
+    )
+
+
+def _explain_measure_group(hospital, group, kind, prev_yr, cur_yr, pnum):
+    """One subsection of part 1: kind is 'retired' or 'new'."""
+    measures, rows = group['measures'], group['rows']
+    first_yr = int(main_df['Release year'].min())
+    cur_lab, prev_lab = _yl(cur_yr), _yl(prev_yr)
+    retired = kind == 'retired'
+    title = "Retired measures" if retired else "New measures"
+    out = [html.H6(title, style={'color': 'white', 'font-weight': 'bold', 'margin-top': '15px'})]
+
+    if not measures:
+        out.append(html.P("No measures used in " + prev_lab + " were retired for " + cur_lab + "." if retired
+                          else "No new measures were added for " + cur_lab + "."))
+        return out
+
+    have = {r['measure'] for r in rows}
+    none = [_short_name(m) for m in measures if m not in have]
+    good = [_short_name(r['measure']) for r in rows if r['did_well']]
+    poor = [_short_name(r['measure']) for r in rows if not r['did_well']]
+    verb = " was" if len(measures) == 1 else " were"
+    them = lambda names: "it." if len(names) == 1 else "them."
+    sentences = [_n(len(measures), "measure") + verb + (" retired" if retired else " added") + " for " + cur_lab + "."]
+    if retired:
+        if good:
+            sentences.append("Losing " + _join(good) + " likely hurt the summary score because the hospital "
+                             "historically did well on " + them(good))
+        if poor:
+            sentences.append("Losing " + _join(poor) + " likely helped the summary score because the hospital "
+                             "historically did not do well on " + them(poor))
+        if none:
+            sentences.append("The hospital had no scores on " + _join(none) + " from " + str(first_yr) + " to " +
+                             prev_lab + ", so losing " + ("it" if len(none) == 1 else "them") +
+                             " likely had little effect.")
+    else:
+        sentences += _effect_sentences(rows, 'new', None, pnum, prev_yr, cur_yr, detail=True)
+        if none:
+            sentences.append("The hospital has no scores on " + _join(none) + ", so adding " +
+                             ("it" if len(none) == 1 else "them") + " likely had little effect.")
+    out.append(html.P(" ".join(sentences)))
+    if not rows:
+        return out
+
+    if retired:
+        data = [{'Measure': r['label'], 'Domain': r['domain'],
+                 'Average standardized score': round(r['average'], 2),
+                 prev_lab + ' standardized score': (round(r['history'][prev_yr], 2) if prev_yr in r['history'] else 'no score'),
+                 'Historically did well?': 'Yes' if r['did_well'] else 'No',
+                 'Hurt or Helped': 'Hurt' if r['did_well'] else 'Helped'} for r in rows]
+    else:
+        def pct(v):
+            return int(round(v)) if pd.notna(v) else 'none'
+        data = [{'Measure': r['label'], 'Domain': r['domain'],
+                 cur_lab + ' standardized score': round(r['average'], 2),
+                 'Domain percentile without it': pct(r['pct_without']),
+                 'Domain percentile with it': pct(r['pct_with']),
+                 'Hurt or Helped': r['effect']} for r in rows]
+    out.append(_report_table(data))
+    return out
+
+
+def _explain_part1(hospital, res, prev_yr, cur_yr, pnum):
+    """Report section for part 1: effects of retired and new measures."""
+    return ([html.H5("1. Retired and new measures", style={'color': 'white'})] +
+            _explain_measure_group(hospital, res['retired'], 'retired', prev_yr, cur_yr, pnum) +
+            _explain_measure_group(hospital, res['new'], 'new', prev_yr, cur_yr, pnum) +
+            [html.P(STD_SCORE_NOTE, style={'fontSize': 14, 'margin-top': '15px'})])
+
+
+def _effect_sentences(rows, kind, worsened, pnum, prev_yr, cur_yr, detail=False):
+    """Concise sentences for new measures (kind='new') or part 2 (kind='part2'):
+    measures that hurt or helped are named; the rest are counted, with their combined
+    effect on the summary-score percentile."""
+    pts = explain.EFFECT_POINTS
+    out = []
+    for eff, how, result in [('Hurt', "lowered", "hurting"), ('Helped', "raised", "helping")]:
+        rs = [r for r in rows if r['effect'] == eff]
+        if not rs:
+            continue
+        names = _join([_short_name(r['measure']) for r in rs])
+        if kind == 'new':
+            subject = "Adding " + names
+        else:
+            noun = "score" if len(rs) == 1 else "scores"
+            subject = ("Worsening " + noun + " for " if worsened else "Improved " + noun + " for ") + names
+        out.append(subject + (" " if len(rs) == 1 else " each ") + how + " " +
+                   ("its" if len(rs) == 1 else "their") + " domain percentile by " + str(pts) +
+                   " or more points, " + result + " the summary score.")
+
+    little = [r for r in rows if r['effect'] == 'Little effect']
+    k = len(little)
+    if not k:
+        return out
+    if len(rows) > k:
+        subject = "The other one" if k == 1 else "The other " + str(k)
+    elif kind == 'new' and detail:
+        subject = "It" if k == 1 else "They"
+    elif kind == 'new':
+        subject = "The new measure" if k == 1 else "The " + str(k) + " new measures"
+    else:
+        subject = "It" if k == 1 else "These " + str(k)
+    if k == 1:
+        out.append(subject + " changed its domain percentile by less than " + str(pts) +
+                   " points, so it likely had little effect.")
+        return out
+    c = explain.combined_summary_change(pnum, little, prev_yr, cur_yr)
+    first = subject + " each changed their domain percentile by less than " + str(pts) + " points"
+    if pd.isna(c) or abs(c) < pts:
+        out.append(first + "; together they changed the summary score percentile by less than " + str(pts) +
+                   " points, so they likely had little effect.")
+    else:
+        out.append(first + " but, together, " + ("lowered" if c < 0 else "raised") +
+                   " the summary score percentile by " + str(int(round(abs(c)))) + " points.")
+    return out
+
+
+def _part2_sentences(rows, worsened, pnum, prev_yr, cur_yr):
+    """Sentences for part 2. The first gives nested counts that add up: measures also
+    used in prev_yr (with the new measures, all of the hospital's cur_yr measures),
+    how many of them moved with the summary score, and how many of those are the
+    part 2 measures."""
+    c = explain.measure_accounting(pnum, prev_yr, cur_yr, worsened)
+    both = c['total'] - c['new']
+    moved_n = c['same_dir_good'] + c['same_dir_poor']
+    part2_n = c['same_dir_good'] if worsened else c['same_dir_poor']
+    moved = "worsened" if worsened else "improved"
+    hist = "it historically did well on" if worsened else "it historically did not do well on"
+    first = ("Of its " + str(both) + " " + ("measure" if both == 1 else "measures") + " used in both " +
+             _yl(prev_yr) + " and " + _yl(cur_yr) + ", ")
+    if moved_n == 0:
+        first += "none " + moved + "."
+    elif part2_n == moved_n:
+        first += str(moved_n) + " " + moved + (", a measure " if moved_n == 1 else ", all of them measures ") + hist + "."
+    elif part2_n == 0:
+        first += str(moved_n) + " " + moved + (", not a measure " if moved_n == 1 else ", none of them measures ") + hist + "."
+    else:
+        first += str(moved_n) + " " + moved + ", including " + str(part2_n) + " " + hist + "."
+    return [first] + _effect_sentences(rows, 'part2', worsened, pnum, prev_yr, cur_yr)
+
+
+def _explain_part2(rows, prev_yr, cur_yr, worsened, pnum):
+    """Report section for part 2."""
+    prev_lab, cur_lab = _yl(prev_yr), _yl(cur_yr)
+    title = ("2. Worsening of measures it historically did well on" if worsened
+             else "2. Improvement of measures it historically did not do well on")
+    out = [html.H5(title, style={'color': 'white'})]
+    out.append(html.P(" ".join(_part2_sentences(rows, worsened, pnum, prev_yr, cur_yr))))
+    if not rows:
+        return out
+
+    def pct(v):
+        return int(round(v)) if pd.notna(v) else 'none'
+    data = [{'Measure': r['label'], 'Domain': r['domain'],
+             'Average standardized score, ' + str(int(main_df['Release year'].min())) + '–' + prev_lab: round(r['average'], 2),
+             'National percentile on the measure, ' + prev_lab: pct(r['nat_prev']),
+             'National percentile on the measure, ' + cur_lab: pct(r['nat_cur']),
+             'Domain percentile with its ' + prev_lab + ' score': pct(r['pct_kept']),
+             'Domain percentile with its ' + cur_lab + ' score': pct(r['pct_actual']),
+             'Hurt or Helped': 'Hurt' if worsened else 'Helped'} for r in rows]
+    out.append(_report_table(data))
+    out.append(html.P("National percentile on the measure: the hospital's percentile on that measure among "
+                      "all hospitals with a score on it that year. "
+                      "Domain percentile: the hospital's percentile in the measure's domain in " + cur_lab +
+                      ", among hospitals with a score in that domain, computed with the measure's " + prev_lab +
+                      " standardized score kept and with its actual " + cur_lab + " score. Because standardized "
+                      "scores are relative to each year's hospitals, keeping the " + prev_lab + " score means "
+                      "keeping the same standing on that measure.", style={'fontSize': 14, 'margin-top': '15px'}))
+    return out
+
+
+NAME_LIMIT = 4   # name up to this many measures in a sentence; above it, give only the count
+
+
+def _chance_effect(rows, pnum, prev_yr, cur_yr):
+    """'it lowered the summary score percentile by 1 point.' / 'together they ...'"""
+    one = len(rows) == 1
+    c = explain.combined_summary_change(pnum, rows, prev_yr, cur_yr)
+    pts = int(round(abs(c))) if pd.notna(c) else 0
+    if pts == 0:
+        return c, pts, ("it" if one else "together they") + " did not change the summary score percentile."
+    return c, pts, (("it " if one else "together they ") + ("lowered" if c < 0 else "raised") +
+                    " the summary score percentile by " + _n(pts, "point") + ".")
+
+
+def _for_group(rows, total, of_what=None):
+    """'For SEP-1' / 'For CLABSI and SSI Colon' / 'For 6 of them' / 'For all 17'
+    (names when NAME_LIMIT or fewer)."""
+    if len(rows) <= NAME_LIMIT:
+        return "For " + _join([_short_name(r['measure']) for r in rows])
+    if len(rows) == total:
+        return "For all " + str(len(rows))
+    return "For " + str(len(rows)) + " of " + (of_what or "them")
+
+
+def _part3_sentences(moved, rows, worsened, pnum, prev_yr, cur_yr):
+    """Sentences for part 3. Counts add up: measures that moved = with a denominator
+    + without; with a denominator = within the normal range + outside it + no range."""
+    verb = "worsened" if worsened else "improved"
+    M, D = len(moved), len(rows)
+    if M == 0:
+        return ["None of its measures " + verb + "."]
+    if D == 0:
+        return ["None of the " + _n(M, "measure") + " that " + verb + " have denominators, so volume cannot be "
+                "assessed."]
+    out = [("All " + str(M) + " measures that " + verb + " have denominators." if D == M else
+            "Of the " + _n(M, "measure") + " that " + verb + ", " + str(D) + (" has a denominator." if D == 1
+                                                                             else " have denominators."))]
+    within = [r for r in rows if r['within'] is True]
+    beyond = [r for r in rows if r['within'] is False]
+    unknown = [r for r in rows if r['within'] is None]
+    if within:
+        _, _, effect = _chance_effect(within, pnum, prev_yr, cur_yr)
+        out.append(_for_group(within, D) + ", the change was within the normal range for hospitals of similar "
+                   "volume, so it may be chance; " + effect)
+    if beyond:
+        lead = (_for_group(beyond, D) if len(beyond) <= NAME_LIMIT or not (within or unknown)
+                else "For the other " + str(len(beyond)))
+        out.append(lead + ", the change was larger than hospitals of similar volume typically see, so it likely "
+                   "reflects a real change in performance.")
+    if unknown:
+        out.append(_for_group(unknown, D) + ", too few hospitals report the measure to set a normal range.")
+    return out
+
+
+def _part3_summary(moved, rows, worsened, pnum, prev_yr, cur_yr):
+    """Executive-summary item for part 3: whether chance, given the hospital's volume, may
+    explain the change in the summary score. 'May explain part' when the measures whose
+    change was within the chance margin together moved the summary score percentile by
+    EFFECT_POINTS or more in the same direction as the summary score."""
+    verb = "worsened" if worsened else "improved"
+    target = "the " + verb + " summary score"
+    if not moved:
+        return []
+    if not rows:
+        return ["Chance cannot be assessed: none of the measures that " + verb + " have denominators."]
+    within = [r for r in rows if r['within'] is True]
+    beyond = [r for r in rows if r['within'] is False]
+    if not within:
+        if not beyond:
+            return []
+        return ["Chance is unlikely to explain " + target + ": each measure that " + verb + " changed more than "
+                "hospitals of similar volume typically do."]
+    c, pts, effect = _chance_effect(within, pnum, prev_yr, cur_yr)
+    same_dir = pd.notna(c) and ((c < 0) if worsened else (c > 0))
+    general = ("Chance may explain part of " + target + "." if same_dir and pts >= explain.EFFECT_POINTS
+               else "Chance is unlikely to explain " + target + ".")
+    return [general + " " + _for_group(within, len(moved), "the " + _n(len(moved), "measure") + " that " + verb) +
+            ", the change was within the normal range for hospitals of similar volume; " + effect]
+
+
+def _explain_part3(moved, rows, worsened, pnum, prev_yr, cur_yr):
+    """Report section for part 3."""
+    prev_lab, cur_lab = _yl(prev_yr), _yl(cur_yr)
+    out = [html.H5("3. Volume (denominators) and chance", style={'color': 'white'}),
+           html.P(" ".join(_part3_sentences(moved, rows, worsened, pnum, prev_yr, cur_yr)))]
+    if not rows:
+        return out
+
+    order = {True: 0, False: 1, None: 2}
+    data = []
+    for r in sorted(rows, key=lambda r: order[r['within']]):
+        has = r['within'] is not None
+        data.append({'Measure': r['label'],
+                     'Volume measured as': r['den_label'],
+                     prev_lab + ' volume': f"{r['den_prev']:,.0f}" if pd.notna(r['den_prev']) else 'none',
+                     cur_lab + ' volume': f"{r['den']:,.0f}",
+                     'Change in standardized score': f"{r['change']:+.2f}" if has else 'n/a',
+                     'Normal range, similar volume': f"{r['lo']:+.2f} to {r['hi']:+.2f}" if has else 'n/a',
+                     'Within normal range?': {True: 'Yes', False: 'No', None: 'n/a'}[r['within']]})
+    out.append(_report_table(data))
+    out.append(html.P("Normal range: the middle 95% of changes in standardized score from " + prev_lab + " to " +
+                      cur_lab + " among the hospitals with the most similar " + cur_lab + " volume (about 50). "
+                      "Same method as the Score vs. volume plot.", style={'fontSize': 14, 'margin-top': '15px'}))
+    return out
+
+
+@callback(
+    Output("explain-header", "children"),
+    Output("explain-status", "children"),
+    Output("explain-part1", "children"),
+    Output("explain-part1", "style"),
+    Output("explain-part2", "children"),
+    Output("explain-part2", "style"),
+    Output("explain-part3", "children"),
+    Output("explain-part3", "style"),
+    Input("hospital-select1b", "value"),
+)
+def update_explain_status(hospital):
+    """Compare the hospital's summary score in the predicted year with the prior year's,
+    then explain the change."""
+    if hospital is None:
+        raise PreventUpdate
+    header = "Explain performance changes: " + hospital
+    cur_yr, prev_yr = latest_yr, latest_yr - 1
+    pnum = facility_id(hospital)
+    hidden = {'display': 'none'}
+
+    def summary(yr):
+        rec = main_df[(main_df['Release year'] == yr) & (main_df['Facility ID'] == pnum)]
+        return rec['summary_score'].iloc[0] if not rec.empty else np.nan
+
+    prev, cur = summary(prev_yr), summary(cur_yr)
+    missing = [_yl(y) for y, v in [(prev_yr, prev), (cur_yr, cur)] if pd.isna(v)]
+    if missing:
+        return header, (hospital + " has no summary score for " + " or ".join(missing) +
+                        ", so changes in its performance cannot be explained."), [], hidden, [], hidden, [], hidden
+
+    change = cur - prev
+    if change > 0:
+        verdict = "The summary score improved."
+    elif change < 0:
+        verdict = "The summary score worsened."
+    else:
+        verdict = "The summary score did not change."
+    status = [
+        html.Div("Summary score, " + _yl(prev_yr) + ": " + str(round(prev, 4))),
+        html.Div("Summary score, " + _yl(cur_yr) + ": " + str(round(cur, 4))),
+        html.Div("Change: " + ("+" if change > 0 else "") + str(round(change, 4))),
+        html.Br(),
+        html.B(verdict),
+    ]
+    res = explain.measure_set_change(pnum, prev_yr, cur_yr)
+    summary_items = _executive_summary(res, pnum, cur_yr)
+    part2, part2_style = [], hidden
+    part3, part3_style = [], hidden
+    if change != 0:
+        worsened = change < 0
+        rows2 = explain.measure_score_change(pnum, prev_yr, cur_yr, worsened=worsened)
+        moved, rows3 = explain.volume_rows(pnum, prev_yr, cur_yr, worsened, DEN_COLUMNS)
+        summary_items = (_part2_sentences(rows2, worsened, pnum, prev_yr, cur_yr) +
+                         _part3_summary(moved, rows3, worsened, pnum, prev_yr, cur_yr) + summary_items)
+        part2, part2_style = _explain_part2(rows2, prev_yr, cur_yr, worsened, pnum), EXPLAIN_SECTION_STYLE
+        part3, part3_style = _explain_part3(moved, rows3, worsened, pnum, prev_yr, cur_yr), EXPLAIN_SECTION_STYLE
+    status += [html.H6("Executive summary", style={'color': 'white', 'font-weight': 'bold', 'margin-top': '15px'}),
+               html.Ol([html.Li(t) for t in summary_items])]
+    return (header, status, _explain_part1(hospital, res, prev_yr, cur_yr, pnum), EXPLAIN_SECTION_STYLE,
+            part2, part2_style, part3, part3_style)

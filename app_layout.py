@@ -1354,6 +1354,74 @@ def create_layout(app):
                     fade=True,
                     backdrop=True,
                     ),
+
+                # Explain performance changes: why the summary score changed from the prior year
+                dbc.Button("Explain performance changes",
+                           id="open-explain",
+                            n_clicks=0,
+                            className="custom-button",
+                            style={
+                                'font-size': 14,
+                                'display': 'inline-block',
+                                'vertical-align': 'top',
+                                'margin-left': '2%',
+                                'margin-top': '1%',
+                                'width': '30%',
+                                },
+                           ),
+                dbc.Modal(
+                    [dbc.ModalBody([
+                        html.Div(
+                            children=[
+                                # Did the summary score improve or worsen from the prior year?
+                                html.Div([
+                                    html.H5(id="explain-header",
+                                            style={'color': 'white', 'display': 'block',
+                                                   'padding': '15px 20px 0 20px'}),
+                                    html.Div(id="explain-status",
+                                             style={'color': 'white', 'fontSize': 16,
+                                                    'padding': '10px 20px 15px 20px'}),
+                                    ],
+                                    style={'backgroundColor': '#4d4d4d'},
+                                    ),
+                                # Part 1: retired measures (worsened) or new measures (improved)
+                                html.Div(id="explain-part1"),
+                                # Part 2: worsening (or improvement) of measures used in both years
+                                html.Div(id="explain-part2"),
+                                # Part 3: low or high denominators (volume)
+                                html.Div(id="explain-part3"),
+                            ],
+                            style={'width': '100%', 'background-color': '#303030'},  # dark theme
+                        ),
+                        html.Br(),
+                        ],
+                        style={'background-color': '#303030'},  # dark theme
+                        ),
+                    dbc.ModalFooter(
+                            dbc.Button("Close",
+                                       id="close-explain",
+                                       className="ml-auto",
+                                       style={"background-color": "#2a8cff",
+                                              'width': '30%',
+                                              'font-size': 14,
+                                              },
+                                       ),
+                            style={"background-color": "#696969",
+                                   "display": "flex",
+                                   "justify-content": "center",
+                                   "align-items": "center",
+                                   },
+                            ),
+                    ],
+                    id="modal-explain",
+                    is_open=False,
+                    centered=True,
+                    autoFocus=True,
+                    size="xl",
+                    keyboard=True,
+                    fade=True,
+                    backdrop=True,
+                    ),
             
                 ],
             style={'width': '96%', 
