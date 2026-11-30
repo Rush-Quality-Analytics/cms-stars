@@ -3429,7 +3429,8 @@ def _method_heading(title, tip_id, text):
     return [html.Div([html.H5(title, style={'color': 'white', 'margin': 0}),
                       html.Span("Methodology", id=tip_id,
                                 style={'fontSize': 14, 'cursor': 'help', 'color': '#d9d9d9',
-                                       'text-decoration': 'underline dotted'})],
+                                       'text-decoration': 'underline dotted'},
+                                **{'data-tip': text})],   # the note, for the downloaded report
                      style={'display': 'flex', 'justify-content': 'space-between', 'align-items': 'baseline',
                             'margin-bottom': '8px'}),
             # Justified text: each line spans the full width except the last
@@ -3784,3 +3785,11 @@ def update_explain_status(hospital):
                         for k in sorted(summary) if summary[k]])]
     return (header, status, part1, part1_style, part2, EXPLAIN_SECTION_STYLE,
             part3, part3_style, part4, EXPLAIN_SECTION_STYLE, part5, part5_style)
+
+
+# "Download report (HTML)" in the Explain pop-up: saves the pop-up's contents as a
+# self-contained HTML file (assets/download_report.js)
+clientside_callback(ClientsideFunction(namespace='report', function_name='download'),
+                    Output("dl-explain", 'title'),      # nothing is changed; an output is required
+                    Input("dl-explain", 'n_clicks'),
+                    prevent_initial_call=True)

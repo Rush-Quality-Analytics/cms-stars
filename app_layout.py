@@ -1258,6 +1258,10 @@ def create_layout(app):
                                     html.Div(id="explain-status",
                                              style={'color': 'white', 'fontSize': 16,
                                                     'padding': '10px 20px 15px 20px'}),
+                                    # Saves this pop-up's contents as a self-contained HTML file
+                                    # (assets/download_report.js); left out of the file itself
+                                    dbc.Button("Download report (HTML)", id="dl-explain", n_clicks=0, size="sm",
+                                               style={"margin": "0 20px 15px 20px", "font-size": 13}),
                                     ],
                                     style={'backgroundColor': '#4d4d4d'},
                                     ),
