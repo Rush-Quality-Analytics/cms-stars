@@ -40,6 +40,7 @@ def description_card1():
         children=[
             html.H5("Hospital Quality Star Ratings", style={
             'textAlign': 'left',
+            'color': 'white',
             }),
            dcc.Markdown("The Centers for Medicare & Medicaid Services (CMS) Overall Hospital " +
                         "Quality Star Ratings are summary measures of hospital quality " +
@@ -63,12 +64,14 @@ def generate_control_card1():
             
             html.H5("Choose a hospital", style={
                 'display': 'inline-block',
+                'color': 'white',
                 #'width': '100%', 
                 
                 }),
             
             dcc.Dropdown(
                 id="hospital-select1b",
+                className='dark-dropdown',
                 options=[{"label": i, "value": i} for i in ["RUSH UNIVERSITY MEDICAL CENTER (140119)"]],
                 value="RUSH UNIVERSITY MEDICAL CENTER (140119)",
                 #placeholder='Select a focal hospital',
@@ -85,7 +88,7 @@ def generate_control_card1():
                     }
             ),
             
-            html.H5("Set filters"),
+            html.H5("Set filters", style={'color': 'white'}),
             html.P("Your chosen hospital can be compared to a subset. All hospitals are chosen by default."),
             
             dbc.Button("Hospital types",
@@ -103,9 +106,10 @@ def generate_control_card1():
                        ),
             dbc.Modal(
                 [dbc.ModalBody([
-                                html.P("Select hospital types",style={'font-size': 16,}),
+                                html.P("Select hospital types",style={'font-size': 16, 'color': 'white'}),
                                 dcc.Dropdown(
                                     id="hospital_type1",
+                                    className='dark-dropdown',
                                     options=[{"label": i, "value": i} for i in sorted(list(set(htypes)))],
                                     multi=True,
                                     value=sorted(list(set(htypes))),
@@ -115,10 +119,20 @@ def generate_control_card1():
                                     ),
                                 html.Br(),
                                 html.Br(), 
-                                ]),
+                                ],
+                                style={'background-color': '#303030'},  # dark theme
+                                ),
                                 dbc.ModalFooter(
-                                dbc.Button("Save & Close", id="close-centered4", className="ml-auto", 
-                                           style={'font-size': 12,})
+                                dbc.Button("Save & Close", id="close-centered4", className="ml-auto",
+                                           style={"background-color": "#2a8cff",
+                                                  'width': '30%',
+                                                  'font-size': 14,
+                                                  }),
+                                style={"background-color": "#696969",
+                                       "display": "flex",
+                                       "justify-content": "center",
+                                       "align-items": "center",
+                                       },
                                 ),
                         ],
                 id="modal-centered4",
@@ -146,9 +160,10 @@ def generate_control_card1():
                        ),
             dbc.Modal(
                 [dbc.ModalBody([
-                                html.P("Select hospital ownership types",style={'font-size': 16,}),
+                                html.P("Select hospital ownership types",style={'font-size': 16, 'color': 'white'}),
                                 dcc.Dropdown(
                                     id="control_type1",
+                                    className='dark-dropdown',
                                     options=[{"label": i, "value": i} for i in sorted(list(set(ctypes)))],
                                     multi=True,
                                     value=sorted(list(set(ctypes))),
@@ -159,10 +174,20 @@ def generate_control_card1():
                                     ),
                                 html.Br(),
                                 html.Br(), 
-                                ]),
+                                ],
+                                style={'background-color': '#303030'},  # dark theme
+                                ),
                                 dbc.ModalFooter(
                                 dbc.Button("Save & Close", id="close-centered1", className="ml-auto",
-                                           style={'font-size': 12,})
+                                           style={"background-color": "#2a8cff",
+                                                  'width': '30%',
+                                                  'font-size': 14,
+                                                  }),
+                                style={"background-color": "#696969",
+                                       "display": "flex",
+                                       "justify-content": "center",
+                                       "align-items": "center",
+                                       },
                                 ),
                         ],
                 id="modal-centered1",
@@ -190,9 +215,10 @@ def generate_control_card1():
                        ),
             dbc.Modal(
                 [dbc.ModalBody([
-                                html.P("Select a set of US states and/or territories",style={'font-size': 16,}),
+                                html.P("Select a set of US states and/or territories",style={'font-size': 16, 'color': 'white'}),
                                 dcc.Dropdown(
                                     id="states-select1",
+                                    className='dark-dropdown',
                                     options=[{"label": i, "value": i} for i in sorted(list(set(states)))],
                                     multi=True,
                                     value=sorted(list(set(states))),
@@ -202,10 +228,20 @@ def generate_control_card1():
                                 ),
                                 html.Br(),
                                 html.Br(), 
-                                ]),
+                                ],
+                                style={'background-color': '#303030'},  # dark theme
+                                ),
                                 dbc.ModalFooter(
-                                dbc.Button("Save & Close", id="close-centered3", className="ml-auto", 
-                                           style={'font-size': 12,})
+                                dbc.Button("Save & Close", id="close-centered3", className="ml-auto",
+                                           style={"background-color": "#2a8cff",
+                                                  'width': '30%',
+                                                  'font-size': 14,
+                                                  }),
+                                style={"background-color": "#696969",
+                                       "display": "flex",
+                                       "justify-content": "center",
+                                       "align-items": "center",
+                                       },
                                 ),
                         ],
                 id="modal-centered3",
@@ -260,10 +296,10 @@ def create_layout(app):
         
         # Banner
         html.Div(
-                style={'background-color': '#f9f9f9'},
+                style={'background-color': '#262626'},   # dark theme
                 id="banner1",
                 className="banner",
-                children=[html.Img(src=app.get_asset_url("RUSH_full_color.jpg"), 
+                children=[html.Img(src=app.get_asset_url("RUSH_full_color_dark.jpg"), 
                                    style={'textAlign': 'left'}),
                           html.Img(src=app.get_asset_url("plotly_logo.png"), 
                                    style={'textAlign': 'right'})],
@@ -280,7 +316,7 @@ def create_layout(app):
                 style={'width': '24%', 'display': 'inline-block',
                                      'border-radius': '15px',
                                      'box-shadow': '1px 1px 1px grey',
-                                     'background-color': '#f0f0f0',
+                                     'background-color': '#4d4d4d', 'color': 'white',  # dark theme
                                      'padding': '10px',
                 },
             ),
@@ -295,14 +331,14 @@ def create_layout(app):
                     html.Div(
                         children=[
                             html.H5(id="header-text", 
-                                    style={'text-align': 'center'},
+                                    style={'text-align': 'center', 'color': 'white'},
                                     ),
                             ],
                         style={'width': '107%', 
                                'display': 'inline-block',
                                'border-radius': '15px',
                                'box-shadow': '1px 1px 1px grey',
-                               'background-color': '#f0f0f0',
+                               'background-color': '#4d4d4d', 'color': 'white',  # dark theme
                                'padding': '10px',
                                'margin-bottom': '10px',
                                },
@@ -312,11 +348,12 @@ def create_layout(app):
                         #className="one columns",
                         children=[
                             html.H5(id="box-header-text", 
-                                    style={'text-align': 'center'},
+                                    style={'text-align': 'center', 'color': 'white'},
                                     ),
                         
                             dcc.Dropdown(
                                 id='year-select1',
+                                className='dark-dropdown',
                                 options=[{"label": year_label(i)+'  ', "value": i} for i in list(range(2021, latest_yr+1))],
                                 value=latest_yr,
                                 placeholder='Select a Stars year',
@@ -343,7 +380,7 @@ def create_layout(app):
                             html.Div(id="active-filters-box",
                                      style={'display': 'none'},
                                      children=html.Div(id="active-filters",
-                                                       style={'fontSize': '13px', 'color': '#555555', 'margin': '10px 0px 0px 1%'}),
+                                                       style={'fontSize': '13px', 'color': '#d9d9d9', 'margin': '10px 0px 0px 1%'}),
                                      ),
                             html.Hr(),
                         
@@ -357,7 +394,7 @@ def create_layout(app):
                                'margin-bottom': '1%',
                                'border-radius': '15px',
                                'box-shadow': '1px 1px 1px grey',
-                               'background-color': '#f0f0f0',
+                               'background-color': '#4d4d4d', 'color': 'white',  # dark theme
                                'padding': '10px',
                                },
                         ),
@@ -873,7 +910,7 @@ def create_layout(app):
                     [dbc.ModalBody([
                         html.Div(
                             children=[
-                                html.H5(id="what-if-header"),
+                                html.H5(id="what-if-header", style={'color': 'white'}),
                             
                                 dcc.Markdown("**Instructions:**\n* The table below provides the actual " +
                                              "value for your chosen hospital, the min " +
@@ -882,14 +919,16 @@ def create_layout(app):
                                              "values in one or more cells of the 'What-if value' " +
                                              "column, then click RUN WHAT-IF." +
                                              "\n* Avoid invalid results by staying within the min " +
-                                             "and the max."),
+                                             "and the max.",
+                                             style={'color': 'white'}),
                             
                                 html.Hr(),
-                                html.B(id="text-what-if", style={'fontSize':16}),
+                                html.B(id="text-what-if", style={'fontSize':16, 'color': 'white'}),
                                 html.Br(),
                             
                                 dcc.Dropdown(
                                     id="year-select4",
+                                    className='dark-dropdown',
                                     options=[{"label": year_label(i)+'  ', "value": i} for i in list(range(latest_release_yr, latest_yr+1))],
                                     value=latest_yr,
                                     #placeholder='Select a year',
@@ -933,6 +972,19 @@ def create_layout(app):
                                                 'margin-left': '2%',
                                                 'margin-bottom': '1%',
                                                 #'verticalAlign': 'top',
+                                                },
+                                           ),
+
+                                # Closes this pop-up (the Close button at the bottom is easy to miss)
+                                dbc.Button("Exit What-Ifs",
+                                            id="exit-what-if",
+                                            n_clicks=0,
+                                            className="custom-button",
+                                            style={
+                                                'width': '20%',
+                                                'font-size': 12,
+                                                'margin-left': '2%',
+                                                'margin-bottom': '1%',
                                                 },
                                            ),
                             
@@ -1097,6 +1149,9 @@ def create_layout(app):
                             
                                 dash_table.DataTable(
                                     id="data_report_plot4",
+                                    style_header={'backgroundColor': '#262626', 'color': 'white', 'fontWeight': 'bold',
+                                                  'border': '1px solid #696969'},   # dark theme (same colors as DARK_TABLE_STYLE in app_callbacks.py)
+                                    style_data={'backgroundColor': '#4d4d4d', 'color': 'white', 'border': '1px solid #696969'},
                                     page_action='none',
                                     sort_action="native",
                                     sort_mode="multi",
@@ -1121,13 +1176,13 @@ def create_layout(app):
                                 ]   ,
                             style={
                                 'width': '100%',
-                                'background-color': '#f0f0f0',
+                                'background-color': '#303030',  # dark theme
                                 },
                             ),
                         html.Br(),
                         ],
                         style={
-                            'background-color': '#f0f0f0',
+                            'background-color': '#303030',  # dark theme
                             },
                         ),
                         dbc.ModalFooter(
@@ -1147,6 +1202,7 @@ def create_layout(app):
                             ),
                         ],
                     id="modal-choose_what-if",
+                    dialogClassName="wide-modal",   # 95% of the window width (assets/custom_styles.css)
                     is_open=False,
                     centered=True,
                     autoFocus=True,
@@ -1205,14 +1261,16 @@ def create_layout(app):
                                     ],
                                     style={'backgroundColor': '#4d4d4d'},
                                     ),
-                                # Part 1: retired measures (worsened) or new measures (improved)
+                                # Part 1: worsening (or improvement) of measures used in both years
                                 html.Div(id="explain-part1"),
-                                # Part 2: worsening (or improvement) of measures used in both years
+                                # Part 2: retired and new measures
                                 html.Div(id="explain-part2"),
                                 # Part 3: low or high denominators (volume)
                                 html.Div(id="explain-part3"),
                                 # Part 4: star reduction due to the Safety of Care score
                                 html.Div(id="explain-part4"),
+                                # Part 5: new national baseline for infection measures
+                                html.Div(id="explain-part5"),
                             ],
                             style={'width': '100%', 'background-color': '#303030'},  # dark theme
                         ),
@@ -1264,7 +1322,7 @@ def create_layout(app):
                     [dbc.ModalBody([
                         html.Div(
                             children=[
-                                html.H5(id="leverage-header"),
+                                html.H5(id="leverage-header", style={'color': 'white'}),
                                 dcc.Markdown(
                                     "**Choose a target star rating and click FIND PATH.** The app finds a balanced set of "
                                     "measure improvements that would reach it: similar-sized moves spread across measures, "
@@ -1280,13 +1338,15 @@ def create_layout(app):
                                     "hospitals (same type, ownership and size) typically achieve; and the standing that the "
                                     "better-performing 10% of hospitals starting near the same level reached one year later.\n"
                                     "* Every target is a value hospitals actually reported this year. Click CONFIRM WITH THE "
-                                    "WHAT-IF ENGINE to recompute the star rating with the full methodology (this takes a few seconds)."),
+                                    "WHAT-IF ENGINE to recompute the star rating with the full methodology (this takes a few seconds).",
+                                    style={'color': 'white'}),
                                 html.Hr(),
-                                html.B(id="leverage-current", style={'fontSize': 16}),
+                                html.B(id="leverage-current", style={'fontSize': 16, 'color': 'white'}),
                                 html.Br(),
                                 html.Br(),
                                 dcc.Dropdown(
                                     id="year-select-lev",
+                                    className='dark-dropdown',
                                     options=[{"label": year_label(i), "value": i} for i in list(range(latest_release_yr, latest_yr+1))],
                                     value=latest_yr,
                                     clearable=False,
@@ -1295,6 +1355,7 @@ def create_layout(app):
                                 ),
                                 dcc.Dropdown(
                                     id="target-star-lev",
+                                    className='dark-dropdown',
                                     options=[],
                                     placeholder='Target star rating',
                                     clearable=False,
@@ -1314,9 +1375,12 @@ def create_layout(app):
                                     id="loading-leverage",
                                     type="default",
                                     children=[
-                                        html.Div(id="leverage-summary", style={'fontSize': 15, 'margin-bottom': '10px'}),
+                                        html.Div(id="leverage-summary", style={'fontSize': 15, 'margin-bottom': '10px', 'color': 'white'}),
                                         dash_table.DataTable(
                                             id="leverage-table",
+                                            style_header={'backgroundColor': '#262626', 'color': 'white', 'fontWeight': 'bold',
+                                                          'border': '1px solid #696969'},   # dark theme (same colors as DARK_TABLE_STYLE in app_callbacks.py)
+                                            style_data={'backgroundColor': '#4d4d4d', 'color': 'white', 'border': '1px solid #696969'},
                                             page_action='none',
                                             fixed_rows={'headers': True},
                                             style_table={'overflowY': 'auto', 'overflowX': 'auto',
@@ -1338,14 +1402,15 @@ def create_layout(app):
                                     id="loading-leverage-confirm",
                                     type="default",
                                     children=[html.Div(id="leverage-confirm-text",
-                                                       style={'fontSize': 15, 'margin-top': '10px'})],
+                                                       style={'fontSize': 15, 'margin-top': '10px', 'color': 'white'})],
                                 ),
                                 dcc.Store(id="leverage-path-store"),
                             ],
-                            style={'width': '100%', 'background-color': '#f0f0f0', 'padding': '10px'},
+                            style={'width': '100%', 'background-color': '#303030', 'padding': '10px'},  # dark theme
                         ),
                         html.Br(),
                         ],
+                        style={'background-color': '#303030'},  # dark theme
                         ),
                     dbc.ModalFooter(
                             dbc.Button("Close",
@@ -1364,6 +1429,7 @@ def create_layout(app):
                             ),
                     ],
                     id="modal-leverage",
+                    dialogClassName="wide-modal",   # 95% of the window width (assets/custom_styles.css)
                     is_open=False,
                     centered=True,
                     autoFocus=True,
@@ -1379,7 +1445,7 @@ def create_layout(app):
                    'display': 'inline-block',
                    'border-radius': '15px',
                    'box-shadow': '1px 1px 1px grey',
-                   'background-color': '#f0f0f0',
+                   'background-color': '#4d4d4d',  # dark theme
                    'padding': '10px',
                    'margin-left': '2%',
                    'margin-bottom': '100px',

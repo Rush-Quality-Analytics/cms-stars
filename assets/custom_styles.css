@@ -177,7 +177,7 @@
     opacity: 1;
 }
 html, body {
-    background-color: #ffffff;
+    background-color: #303030;   /* dark theme */
     margin: 0;
     height: 100%;
 }
@@ -223,7 +223,7 @@ html, body {
 }
 
 
-/* === DARK DROPDOWN (Examine individual measures pop-up) === */
+/* === DARK DROPDOWN (landing page and pop-ups) === */
 /* Single-select dropdowns: grey box, white text and arrow; dark grey option list. */
 .dark-dropdown .Select-control {
     background-color: #595959 !important;
@@ -255,4 +255,29 @@ html, body {
 .dark-dropdown .Select-option.is-focused,
 .dark-dropdown .VirtualizedSelectFocusedOption {
     background-color: #737373 !important;
+}
+
+
+/* === WIDE MODAL (Run what-if scenarios, Improvement path pop-ups) === */
+/* Replaces the fixed extra-large width (1140px) with 95% of the window width. */
+.wide-modal {
+    max-width: 95vw !important;
+}
+
+
+/* Multi-select dark dropdowns (filter pop-ups): grey tags with white text and remove icon. */
+.dark-dropdown .Select--multi .Select-value {
+    background-color: #737373 !important;
+    border: 1px solid #8c8c8c !important;
+    color: white !important;
+}
+.dark-dropdown .Select--multi .Select-value-icon {
+    border-right: 1px solid #8c8c8c !important;
+    color: white !important;
+}
+.dark-dropdown .Select--multi .Select-value-icon:hover {
+    background-color: #8c8c8c !important;
+}
+.dark-dropdown .Select-clear {
+    color: white !important;
 }

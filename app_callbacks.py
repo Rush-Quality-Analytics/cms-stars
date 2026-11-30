@@ -6,6 +6,7 @@ from dash import callback, clientside_callback, ClientsideFunction, ctx
 from dash import dcc, html
 from dash.dependencies import Input, Output, State
 from dash import dash_table
+import dash_bootstrap_components as dbc
 from dash.exceptions import PreventUpdate
 
 import numpy as np
@@ -230,6 +231,16 @@ for modal_id, open_id, close_id, prevent_initial in MODALS:
         [State(modal_id, "is_open")],
         prevent_initial_call=prevent_initial,
     )(toggle_modal)
+
+
+@callback(
+    Output("modal-choose_what-if", "is_open", allow_duplicate=True),
+    Input("exit-what-if", "n_clicks"),
+    prevent_initial_call=True,
+)
+def exit_what_if(n_clicks):
+    """EXIT WHAT-IFS button (next to RESET THE TABLE): closes the What-if pop-up."""
+    return False
 
 
 
@@ -559,19 +570,19 @@ def update_figure1(hospital, yr, compare, filtered_hospitals):
 
     fig.update_yaxes(title_font=dict(size=14, 
                                      #family='sans-serif', 
-                                     color="rgb(38, 38, 38)"))
+                                     color="white"))
     fig.update_xaxes(title_font=dict(size=14, 
                                      #family='sans-serif', 
-                                     color="rgb(38, 38, 38)"))
+                                     color="white"))
 
     fig.update_layout(title_font=dict(size=14, 
-                      color="rgb(38, 38, 38)", 
+                      color="white", 
                       ),
                       showlegend=True,
                       height=439,
                       margin=dict(l=100, r=10, b=10, t=10),
-                      paper_bgcolor="#f0f0f0",
-                      plot_bgcolor="#f0f0f0",
+                      paper_bgcolor='#4d4d4d',   # dark theme, as in the pop-up figures
+                      template="plotly_dark",
                       )
     
     if hospital is None or filtered_hospitals is None or filtered_hospitals == []:
@@ -634,7 +645,7 @@ def update_figure1(hospital, yr, compare, filtered_hospitals):
     
     # Add vertical lines
     line_positions = [summ_scor]  # Specify the x-axis positions for the lines
-    line_colors = ['black']  # Specify the colors for each line
+    line_colors = ['white']  # Specify the colors for each line
     
     counts, bins = np.histogram(tdf_main["summary_score"], bins=int(tdf_main.shape[0]/8), density=False)
     max_count = 1.5*max(counts)
@@ -660,8 +671,8 @@ def update_figure1(hospital, yr, compare, filtered_hospitals):
         showlegend=True,
         margin=dict(l=10, r=10, t=10, b=10),
         height=410,
-        paper_bgcolor="#f0f0f0",
-        plot_bgcolor="#f0f0f0",
+        paper_bgcolor='#4d4d4d',   # dark theme, as in the pop-up figures
+        template="plotly_dark",
     )
     
     name1 = str(name) 
@@ -683,9 +694,9 @@ def update_figure1(hospital, yr, compare, filtered_hospitals):
         font=dict(
             family="Arial",  # font family
             size=14,  # font size
-            color="black"  # font color
+            color="white"  # font color
         ),
-        bgcolor="#f0f0f0",  # background color (with transparency)
+        bgcolor="#4d4d4d",  # background color (with transparency)
         #bordercolor="black",  # border color
         #borderwidth=1  # border width
     )
@@ -2968,7 +2979,16 @@ def confirm_leverage_path(n_clicks, store, filtered_hospitals):
     if found:
         verdict = (" The target of " + str(store['target']) + " stars is " +
                    ("reached." if float(found.group(1)) >= store['target'] else "not reached."))
-    return "What-if engine result: " + star_txt + ", " + score_txt + "." + verdict
+    # Percentile among peers, from the what-if engine's result (e.g., "29.0 percentile of 4 Star
+    # group 3 hospitals"), shown as "29th percentile of 4-Star, group 3 hospitals"
+    peer_txt = ''
+    pf = re.match(r'\s*([0-9.]+) percentile of ([0-9.]+) Star group (\d+) hospitals', str(res[3]))
+    if pf:
+        pct = int(float(pf.group(1)) + 0.5)
+        suffix = 'th' if pct % 100 in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(pct % 10, 'th')
+        peer_txt = (", " + str(pct) + suffix + " percentile of " + str(int(float(pf.group(2)))) +
+                    "-Star, group " + pf.group(3) + " hospitals")
+    return "What-if engine result: " + star_txt + ", " + score_txt + peer_txt + "." + verdict
 
 
 
@@ -3012,8 +3032,7 @@ def _join(names):
 
 
 def _executive_summary(res, pnum, cur_yr):
-    """Items giving the gist of part 1 (retired, then new measures). The retired-measure
-    sentences form one item: the first sentence, with any others as bullets under it."""
+    """Summary sentences for part 2 (retired, then new measures)."""
     sentences = []
     for kind in ['retired', 'new']:
         g = res[kind]
@@ -3047,8 +3066,6 @@ def _executive_summary(res, pnum, cur_yr):
         if not g['rows']:
             sentences.append("It had no scores on the " + word + " measures, so " +
                              ("losing" if kind == 'retired' else "adding") + " them likely had little effect.")
-        if kind == 'retired' and len(sentences) - start > 1:
-            sentences[start:] = [(sentences[start], sentences[start + 1:])]
     return sentences
 
 
@@ -3197,7 +3214,7 @@ def _explain_measure_group(hospital, group, kind, prev_yr, cur_yr, pnum):
 
 def _explain_part1(hospital, res, prev_yr, cur_yr, pnum):
     """Report section for part 1: effects of retired and new measures."""
-    return ([html.H5("1. Retired and new measures", style={'color': 'white'})] +
+    return ([html.H5("2. Retired and new measures", style={'color': 'white'})] +
             _explain_measure_group(hospital, res['retired'], 'retired', prev_yr, cur_yr, pnum) +
             _explain_measure_group(hospital, res['new'], 'new', prev_yr, cur_yr, pnum) +
             [html.P(STD_SCORE_NOTE, style={'fontSize': 14, 'margin-top': '15px'})])
@@ -3296,8 +3313,8 @@ def _part2_sentences(rows, worsened, pnum, prev_yr, cur_yr):
 def _explain_part2(rows, prev_yr, cur_yr, worsened, pnum):
     """Report section for part 2."""
     prev_lab, cur_lab = _yl(prev_yr), _yl(cur_yr)
-    title = ("2. Worsening of measures it historically did well on" if worsened
-             else "2. Improvement of measures it historically did not do well on")
+    title = ("1. Worsening of measures it historically did well on" if worsened
+             else "1. Improvement of measures it historically did not do well on")
     out = [html.H5(title, style={'color': 'white'})]
     out.append(html.P(" ".join(_part2_sentences(rows, worsened, pnum, prev_yr, cur_yr))))
     if not rows:
@@ -3406,10 +3423,41 @@ def _part3_summary(moved, rows, worsened, pnum, prev_yr, cur_yr):
             effect.rstrip('.') + ", " + general]
 
 
+def _method_heading(title, tip_id, text):
+    """Section heading with a 'Methodology' label at the right-hand side of the same row;
+    hovering over the label shows the methodology paragraph `text` as a tooltip."""
+    return [html.Div([html.H5(title, style={'color': 'white', 'margin': 0}),
+                      html.Span("Methodology", id=tip_id,
+                                style={'fontSize': 14, 'cursor': 'help', 'color': '#d9d9d9',
+                                       'text-decoration': 'underline dotted'})],
+                     style={'display': 'flex', 'justify-content': 'space-between', 'align-items': 'baseline',
+                            'margin-bottom': '8px'}),
+            # Justified text: each line spans the full width except the last
+            dbc.Tooltip(html.Div(text, style={'textAlign': 'justify'}), target=tip_id, placement='left')]
+
+
+def _part3_method(prev_lab, cur_lab):
+    """Methodology paragraph for part 3 (tooltip)."""
+    return ("For each measure that moved in the same direction as the summary score, we compared the hospital's "
+            "change with the changes at hospitals of similar " + cur_lab + " volume on that measure. If its change "
+            "falls within the typical range (the middle 95%) for those hospitals, it may be chance. To estimate the "
+            "combined effect of these changes, we recalculated the summary score percentile as if, on those "
+            "measures, the hospital had stayed where it was in " + prev_lab + " relative to the national average.")
+
+
+def _part5_method(prev_lab, cur_lab):
+    """Methodology paragraph for part 5 (tooltip)."""
+    return ("We estimated " + cur_lab + " infection results on the old baseline. We applied each hospital's " +
+            prev_lab + " predicted infections per unit of exposure (such as central-line days) to its " + cur_lab +
+            " exposure. Hospitals without " + prev_lab + " data got the national typical change. We then "
+            "recalculated every hospital's percentiles under both baselines and compared them.")
+
+
 def _explain_part3(moved, rows, worsened, pnum, prev_yr, cur_yr):
     """Report section for part 3."""
     prev_lab, cur_lab = _yl(prev_yr), _yl(cur_yr)
-    out = [html.H5("3. Volume (denominators) and chance", style={'color': 'white'}),
+    out = _method_heading("3. Volume (denominators) and chance", "explain-method-3",
+                          _part3_method(prev_lab, cur_lab)) + [
            html.P(" ".join(_part3_sentences(moved, rows, worsened, pnum, prev_yr, cur_yr)))]
     if not rows:
         return out
@@ -3428,8 +3476,10 @@ def _explain_part3(moved, rows, worsened, pnum, prev_yr, cur_yr):
                      'Within normal range?': {True: 'Yes', False: 'No', None: 'n/a'}[r['within']]})
     out.append(_report_table(data, _change_colors(changes, 'Change in standardized score')))
     out.append(html.P("Normal range: the middle 95% of changes in standardized score from " + prev_lab + " to " +
-                      cur_lab + " among the hospitals with the most similar " + cur_lab + " volume (about 50). "
-                      "Same method as the Score vs. volume plot.", style={'fontSize': 14, 'margin-top': '15px'}))
+                      cur_lab + " among hospitals with similar " + cur_lab + " volume. Hospitals reporting the "
+                      "measure are ordered by " + cur_lab + " volume and split into equal-sized groups, one per 50 "
+                      "hospitals (at least 5 and at most 20 groups). Same method as the Score vs. volume plot.",
+                      style={'fontSize': 14, 'margin-top': '15px'}))
     return out
 
 
@@ -3500,6 +3550,135 @@ def _explain_part4(hospital, reduction, pnum, prev_yr, cur_yr):
     return out
 
 
+def _ordinal(k):
+    """1 -> '1st', 22 -> '22nd', 13 -> '13th'."""
+    return str(k) + ('th' if k % 100 in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(k % 10, 'th'))
+
+
+def _explain_part4_kept(hospital, pnum, cur_yr):
+    """Part 4 for a hospital that did not lose a star because of its Safety of Care score."""
+    return [html.H5("4. Safety of Care star reduction", style={'color': 'white'}),
+            html.P(_part4_kept_text(hospital.rsplit(' (', 1)[0], pnum, cur_yr))]
+
+
+def _part4_kept_text(name, pnum, cur_yr):
+    """Sentence for a hospital that did not lose a star because of its Safety of Care score
+    (name: the hospital's name, or "The hospital" in the Summary): its percentile among
+    hospitals with a cur_yr Safety of Care score (stored scores), and why it kept its rating:
+    above the bottom quarter; fewer than 3 Safety measures; or already at 1 star."""
+    d = main_df[main_df['Release year'] == cur_yr].set_index('Facility ID')
+    safety = pd.to_numeric(d['Std_Outcomes_Safety_score'], errors='coerce').dropna()
+    if pnum not in safety.index:
+        text = name + " has no " + _yl(cur_yr) + " Safety of Care score, so it could not lose a star for safety."
+    else:
+        pct = int(round(percentileofscore(safety, safety[pnum])))
+        n = int(pd.to_numeric(d.at[pnum, 'Outcomes_Safety_cnt'], errors='coerce'))
+        star = pd.to_numeric(d.at[pnum, 'star'], errors='coerce')
+        text = (name + "'s Safety of Care score ranked in the " + _ordinal(pct) + " percentile of hospitals "
+                "with a Safety of Care score")
+        if pct > 25:
+            text += ", above the bottom quarter (lowest 25%), so it did not lose a star."
+        elif n < 3:
+            text += (", in the bottom quarter (lowest 25%), but it did not lose a star because it has " +
+                     _n(n, "Safety measure") + " and the rule applies only to hospitals with at least 3.")
+        elif star == 1:
+            text += (", in the bottom quarter (lowest 25%), but it did not lose a star because its rating was "
+                     "already 1 star, the lowest.")
+        else:
+            text += ", at the edge of the bottom quarter (lowest 25%), and it did not lose a star."
+    return text
+
+
+def _part5_effects(res, owner, span):
+    """Text for the change in the Safety of Care and summary-score percentiles from the
+    old baseline to the new one, using the rounded percentiles (so the points match the
+    'from ... to ...' values). owner is "the" or "NAME's". Examples: "raised NAME's Safety
+    of Care percentile by 7 points (from 31 to 38) and its summary score percentile by
+    2 points (from 46 to 48)"; "did not change the Safety of Care or summary score
+    percentiles"; "did not change the Safety of Care percentile and lowered the summary
+    score percentile by 1 point". A percentile that is missing is left out."""
+    its = "the" if owner == "the" else "its"
+    items = []
+    for (old, new), first, later in [(res['safety'], owner + " Safety of Care percentile", None),
+                                     (res['summary'], owner + " summary score percentile",
+                                      its + " summary score percentile")]:
+        if pd.isna(old) or pd.isna(new):
+            continue
+        o, n = int(round(old)), int(round(new))
+        verb = "did not change" if n == o else ("raised" if n > o else "lowered")
+        items.append({'verb': verb, 'first': first, 'later': later or first, 'pts': abs(n - o), 'o': o, 'n': n})
+    if not items:
+        return ""
+
+    def tail(it):
+        if it['verb'] == "did not change":
+            return ""
+        return " by " + _n(it['pts'], "point") + ((" (from " + str(it['o']) + " to " + str(it['n']) + ")") if span else "")
+
+    if len(items) == 1:
+        it = items[0]
+        return it['verb'] + " " + it['first'] + tail(it)
+    a, b = items
+    if a['verb'] == b['verb'] == "did not change":
+        return "did not change " + owner + " Safety of Care or summary score percentiles"
+    if a['verb'] == b['verb']:
+        return a['verb'] + " " + a['first'] + tail(a) + " and " + b['later'] + tail(b)
+    return a['verb'] + " " + a['first'] + tail(a) + " and " + b['verb'] + " " + b['later'] + tail(b)
+
+
+def _part5_summary(res):
+    """Executive summary item for part 5."""
+    effects = _part5_effects(res, "the", span=False)
+    return ["The new baseline for infection measures " + effects + "."] if effects else []
+
+
+def _explain_part5(hospital, res, prev_yr, cur_yr):
+    """Report section for part 5: the new (2022) national baseline for infection measures."""
+    prev_lab, cur_lab = _yl(prev_yr), _yl(cur_yr)
+    name = hospital.rsplit(' (', 1)[0]
+    meds = res['medians']
+    n = len(meds)
+    fewer = sorted([(v, m) for m, v in meds.items() if v < 1])
+    intro = ("In " + cur_lab + ", CMS began comparing each hospital's infections with the number predicted "
+             "from 2022 national data, instead of 2015 data. ")
+    if fewer:
+        intro += (("For all " + str(n) if len(fewer) == n else "For " + str(len(fewer)) + " of the " + str(n)) +
+                  " infection measures, CMS now predicts fewer cases at the typical hospital; the largest drop is "
+                  "for " + _short_name(fewer[0][1]) + ", about " + str(int(round(100 * (1 - fewer[0][0])))) +
+                  "% fewer. So the same number of infections can now look worse.")
+    else:
+        intro += "For none of the " + str(n) + " infection measures does CMS now predict fewer cases at the typical hospital."
+    sentences = [intro]
+    effects = _part5_effects(res, name + "'s", span=True)
+    if effects:
+        sentences.append("Compared with estimates on the old baseline, the new baseline " + effects + ".")
+    if res['missing']:
+        sentences.append("The hospital has no " + cur_lab + " score on " + str(len(res['missing'])) + " of the " +
+                         _n(n, "infection measure") + ".")
+    out = (_method_heading("5. New baseline for infection measures", "explain-method-5",
+                           _part5_method(prev_lab, cur_lab)) + [html.P(" ".join(sentences))])
+    if res['rows']:
+        old_c, new_c = 'National percentile, old baseline', 'National percentile, new baseline'
+        data = [{'Measure': r['label'],
+                 'Observed cases (' + cur_lab + ')': f"{r['observed']:,.0f}",
+                 'Predicted cases, old baseline': f"{r['pred_old']:,.2f}" + ("*" if r['median'] else ""),
+                 'Predicted cases, new baseline': f"{r['pred_new']:,.2f}",
+                 old_c: int(round(r['nat_old'])),
+                 new_c: int(round(r['nat_new']))} for r in res['rows']]
+        out.append(_report_table(data, _percentile_colors([old_c, new_c])))
+    note = ("Predicted cases, old baseline: estimated as the hospital's " + cur_lab + " exposure (the count "
+            "predictions scale with, such as central-line days) times its " + prev_lab + " predicted cases per "
+            "unit of exposure.")
+    if any(r['median'] for r in res['rows']):
+        note += (" * The hospital has no " + prev_lab + " data on this measure, so the typical (median) "
+                 "hospital's change was used instead.")
+    note += (" National percentile: the hospital's percentile on the measure among all hospitals with a score "
+             "on it in " + cur_lab + ". Safety of Care and summary score percentiles are computed as in the "
+             "what-if engine, with every hospital on the same baseline.")
+    out.append(html.P(note, style={'fontSize': 14, 'margin-top': '15px'}))
+    return out
+
+
 def _summary_li(item):
     """Executive-summary list item: a sentence, or (sentence, [sentences]) with the
     sentences as bullets under it."""
@@ -3520,6 +3699,8 @@ def _summary_li(item):
     Output("explain-part3", "style"),
     Output("explain-part4", "children"),
     Output("explain-part4", "style"),
+    Output("explain-part5", "children"),
+    Output("explain-part5", "style"),
     Input("hospital-select1b", "value"),
 )
 def update_explain_status(hospital):
@@ -3540,7 +3721,7 @@ def update_explain_status(hospital):
     missing = [_yl(y) for y, v in [(prev_yr, prev), (cur_yr, cur)] if pd.isna(v)]
     if missing:
         return header, (hospital + " has no summary score for " + " or ".join(missing) +
-                        ", so changes in its performance cannot be explained."), [], hidden, [], hidden, [], hidden, [], hidden
+                        ", so changes in its performance cannot be explained."), [], hidden, [], hidden, [], hidden, [], hidden, [], hidden
 
     change = cur - prev
     if change > 0:
@@ -3557,26 +3738,49 @@ def update_explain_status(hospital):
         html.B(verdict),
     ]
     res = explain.measure_set_change(pnum, prev_yr, cur_yr)
-    summary_items = _executive_summary(res, pnum, cur_yr)
-    # Part 4 is shown whether or not the summary score changed
-    part4, part4_style = [], hidden
-    reduction = explain.STAR_REDUCTION.get(pnum)
-    if reduction is not None:
-        summary_items = _part4_summary(reduction, pnum, cur_yr) + summary_items
-        part4, part4_style = _explain_part4(hospital, reduction, pnum, prev_yr, cur_yr), EXPLAIN_SECTION_STYLE
-    part2, part2_style = [], hidden
+    worsened = change < 0
+    # Summary: one numbered item per part shown in the pop-up (same number and title), with
+    # that part's take-home sentences as lettered items under it
+    titles = {1: ("Worsening of measures it historically did well on" if worsened
+                  else "Improvement of measures it historically did not do well on"),
+              2: "Retired and new measures",
+              3: "Volume (denominators) and chance",
+              4: "Safety of Care star reduction",
+              5: "New baseline for infection measures"}
+    summary = {}
+    # Part 1 (worsening or improvement of measures used in both years) and part 3 (volume and
+    # chance) are shown only when the summary score changed
+    part1, part1_style = [], hidden
     part3, part3_style = [], hidden
     if change != 0:
-        worsened = change < 0
-        rows2 = explain.measure_score_change(pnum, prev_yr, cur_yr, worsened=worsened)
+        rows1 = explain.measure_score_change(pnum, prev_yr, cur_yr, worsened=worsened)
         moved, rows3 = explain.volume_rows(pnum, prev_yr, cur_yr, worsened, DEN_COLUMNS)
-        # Part 2 is one numbered item: its opening sentence, with the rest as bullets under it
-        p2 = _part2_sentences(rows2, worsened, pnum, prev_yr, cur_yr)
-        summary_items = ([(p2[0], p2[1:])] +
-                         _part3_summary(moved, rows3, worsened, pnum, prev_yr, cur_yr) + summary_items)
-        part2, part2_style = _explain_part2(rows2, prev_yr, cur_yr, worsened, pnum), EXPLAIN_SECTION_STYLE
+        summary[1] = _part2_sentences(rows1, worsened, pnum, prev_yr, cur_yr)
+        summary[3] = _part3_summary(moved, rows3, worsened, pnum, prev_yr, cur_yr)
+        part1, part1_style = _explain_part2(rows1, prev_yr, cur_yr, worsened, pnum), EXPLAIN_SECTION_STYLE
         part3, part3_style = _explain_part3(moved, rows3, worsened, pnum, prev_yr, cur_yr), EXPLAIN_SECTION_STYLE
-    status += [html.H6("Executive summary", style={'color': 'white', 'font-weight': 'bold', 'margin-top': '15px'}),
-               html.Ol([_summary_li(t) for t in summary_items])]
-    return (header, status, _explain_part1(hospital, res, prev_yr, cur_yr, pnum), EXPLAIN_SECTION_STYLE,
-            part2, part2_style, part3, part3_style, part4, part4_style)
+    # Part 2 (retired and new measures) is always shown
+    summary[2] = _executive_summary(res, pnum, cur_yr)
+    part2 = _explain_part1(hospital, res, prev_yr, cur_yr, pnum)
+    # Part 4 is shown whether or not the summary score changed
+    reduction = explain.STAR_REDUCTION.get(pnum)
+    if reduction is not None:
+        summary[4] = _part4_summary(reduction, pnum, cur_yr)
+        part4 = _explain_part4(hospital, reduction, pnum, prev_yr, cur_yr)
+    else:
+        # The hospital did not lose a star because of its Safety of Care score: say why
+        summary[4] = [_part4_kept_text("The hospital", pnum, cur_yr)]
+        part4 = _explain_part4_kept(hospital, pnum, cur_yr)
+    # Part 5 (new baseline for infection measures) is shown in the rebaseline year when the
+    # hospital has a score on at least one infection measure, whether or not the summary score changed
+    part5, part5_style = [], hidden
+    if cur_yr == explain.REBASELINE_YEAR:
+        res5 = explain.rebaseline_effect(pnum, cur_yr)
+        if res5['rows']:
+            summary[5] = _part5_summary(res5)
+            part5, part5_style = _explain_part5(hospital, res5, prev_yr, cur_yr), EXPLAIN_SECTION_STYLE
+    status += [html.H6("Summary", style={'color': 'white', 'font-weight': 'bold', 'margin-top': '15px'}),
+               html.Ol([html.Li([html.B(titles[k]), html.Ol([html.Li(t) for t in summary[k]], type='a')], value=str(k))   # Dash wants the number as text
+                        for k in sorted(summary) if summary[k]])]
+    return (header, status, part1, part1_style, part2, EXPLAIN_SECTION_STYLE,
+            part3, part3_style, part4, EXPLAIN_SECTION_STYLE, part5, part5_style)

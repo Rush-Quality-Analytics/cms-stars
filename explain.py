@@ -438,3 +438,121 @@ def volume_rows(pnum, prev_yr, cur_yr, worsened, den_columns):
             row.update(r)
         rows.append(row)
     return moved, rows
+
+
+# ---------------------------------------------------------------------------
+# Part 5: new national baseline for the infection measures (HAI_1-HAI_6). From the
+# 2027 release, CMS compares each hospital's infections with the number predicted
+# from 2022 national data instead of 2015 data. The effect is inferred by estimating
+# each hospital's 2027 SIRs on the old (2015) baseline and recomputing percentiles.
+# ---------------------------------------------------------------------------
+REBASELINE_YEAR = 2027   # first release year whose infection measures use the 2022 baseline
+HAI_MEASURES = ['HAI_1', 'HAI_2', 'HAI_3', 'HAI_4', 'HAI_5', 'HAI_6']
+
+
+def _num(s):
+    return pd.to_numeric(s, errors='coerce')
+
+
+@lru_cache(maxsize=None)
+def rebaseline_factors(yr):
+    """For each infection measure m: (factors, median). factors: each hospital's yr
+    predicted cases per unit of exposure divided by its yr-1 value (Series indexed by
+    Facility ID; hospitals with predicted cases and exposure above 0 in both years).
+    median: the national median of the factors. A hospital's SIR on the old baseline is
+    estimated as its reported yr SIR x its factor (the median when it has none), i.e.,
+    observed cases / (yr exposure x its yr-1 predicted cases per unit of exposure)."""
+    out = {}
+    for m in HAI_MEASURES:
+        rate = {}
+        for y in (yr - 1, yr):
+            d = main_df[main_df['Release year'] == y].set_index('Facility ID')
+            p, v = _num(d[m + '_DEN_PRED']), _num(d[m + '_DEN_VOL'])
+            ok = (p > 0) & (v > 0)
+            rate[y] = p[ok] / v[ok]
+        f = (rate[yr] / rate[yr - 1]).dropna()
+        out[m] = (f, float(f.median()))
+    return out
+
+
+@lru_cache(maxsize=None)
+def old_baseline_z(yr):
+    """Standardized measure scores (higher = better), as in engine_z, with every
+    hospital's infection-measure SIRs replaced by their old-baseline estimates."""
+    raw = WHATIF_DATA[yr].copy()
+    fids = raw['PROVIDER_ID'].map(_provider_id)
+    for m, (f, med) in rebaseline_factors(yr).items():
+        if m in raw.columns:
+            raw[m] = _num(raw[m]).values * fids.map(f).fillna(med).values
+    raw = raw.set_index('PROVIDER_ID')
+    cols = [c for c in raw.columns if raw[c].notna().sum() >= 101]
+    z = _z(raw[cols].dropna(how='all'))
+    flip = [c for c in cols if c in REVERSED]
+    z[flip] = -z[flip]
+    return z
+
+
+def _domains_and_summary(z):
+    """Domain scores, summary scores and rated status from standardized measure
+    scores z, computed as in summary_scores."""
+    scores, counts = {}, {}
+    for d, ms in ENGINE_DOMAINS.items():
+        ms = [m for m in ms if m in z.columns]
+        scores[d] = _z(z[ms].mean(axis=1))
+        counts[d] = z[ms].notna().sum(axis=1)
+    scores, counts = pd.DataFrame(scores), pd.DataFrame(counts)
+    w = scores.notna() * pd.Series(DOMAIN_WEIGHTS)
+    summary = (scores.fillna(0) * w).sum(axis=1) / w.sum(axis=1)
+    enough = counts > 2
+    rated = (enough.sum(axis=1) >= 3) & (enough['Mortality'] | enough['Safety of Care'])
+    return scores, summary, rated
+
+
+def _safety_and_summary_pct(pnum, z):
+    """Hospital's Safety of Care percentile (among hospitals with a Safety of Care
+    score) and summary-score percentile (among rated hospitals) from z."""
+    if pnum not in z.index:
+        return np.nan, np.nan
+    scores, summary, rated = _domains_and_summary(z)
+    safety = scores['Safety of Care'].dropna()
+    s = summary[rated]
+    return (percentileofscore(safety, safety[pnum]) if pnum in safety.index else np.nan,
+            percentileofscore(s, s[pnum]) if pnum in s.index else np.nan)
+
+
+def rebaseline_effect(pnum, yr):
+    """Part 5 for hospital pnum in yr. 'rows': one per infection measure the hospital has
+    a yr score on, with observed cases (SIR x predicted, rounded), predicted cases on the
+    new baseline (reported) and old baseline (estimated; 'median' True when the national
+    median factor was used), and the hospital's national percentile on the measure on
+    each baseline (among hospitals with a yr score on it, as in measure_percentile).
+    'missing': infection measures it has no yr score on. 'safety' and 'summary':
+    (old-baseline percentile, new-baseline percentile)."""
+    factors = rebaseline_factors(yr)
+    d = main_df[main_df['Release year'] == yr].set_index('Facility ID')
+    rows, missing = [], []
+    for m in HAI_MEASURES:
+        if m not in _measures(yr):
+            continue
+        sir = _num(d[m]).dropna()
+        if pnum not in sir.index:
+            missing.append(m)
+            continue
+        f, med = factors[m]
+        own_f = f.get(pnum, np.nan)
+        use_median = pd.isna(own_f)
+        fac = f.reindex(sir.index).fillna(med)
+        old = sir * fac
+        pred = float(_num(d.at[pnum, m + '_DEN_PRED']))
+        rows.append({'measure': m, 'label': MEASURE_INFO[m][0],
+                     'observed': round(float(sir[pnum]) * pred),
+                     'pred_new': pred,
+                     'pred_old': pred / (med if use_median else own_f),
+                     'median': bool(use_median),
+                     'nat_new': percentileofscore(-sir, -sir[pnum]),
+                     'nat_old': percentileofscore(-old, -old[pnum])})
+    safety_new, summary_new = _safety_and_summary_pct(pnum, engine_z(yr))
+    safety_old, summary_old = _safety_and_summary_pct(pnum, old_baseline_z(yr))
+    return {'rows': rows, 'missing': missing,
+            'safety': (safety_old, safety_new), 'summary': (summary_old, summary_new),
+            'medians': {m: med for m, (_, med) in factors.items() if m in _measures(yr)}}
