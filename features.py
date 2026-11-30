@@ -83,13 +83,15 @@ feature_dict['Safety of Care (std)'] = [
     'std_PSI_90_SAFETY',
     ]
 
+# Labels show the measure ID in parentheses unless the label already contains or spells
+# out the ID (IDs without _LINEAR_SCORE/_STAR_RATING, with hyphens for underscores).
 feature_dict['Safety of Care labels'] = [
-    'CLABSI', 
-    'CAUTI',
-    'SSI Colon', 
-    'SSI Abd. Hysterectomy',
-    'MRSA Bacteremia', 
-    'C. diff. infection',
+    'CLABSI (HAI-1)', 
+    'CAUTI (HAI-2)',
+    'SSI Colon (HAI-3)', 
+    'SSI Abd. Hysterectomy (HAI-4)',
+    'MRSA Bacteremia (HAI-5)', 
+    'C. diff. infection (HAI-6)',
     'Hip-Knee Complication rate', 
     'PSI-90',
     ]
@@ -135,10 +137,10 @@ feature_dict['Readmission labels'] = [
     'Excess days in Acute Care, AMI',
     'Excess days in Acute Care, PN',
     '30-Day readmission rate, CABG',
-    '7-Day visit rate after OP colonoscopy',
-    'Admissions for Patients Receiving OP Chemo',
-    'ED Visits for Patients Receiving OP Chemo',
-    'Hospital Visits after OP Surgery',
+    '7-Day visit rate after OP colonoscopy (OP-32)',
+    'Admissions for Patients Receiving OP Chemo (OP-35-ADM)',
+    'ED Visits for Patients Receiving OP Chemo (OP-35-ED)',
+    'Hospital Visits after OP Surgery (OP-36)',
     ]
 
 
@@ -184,11 +186,6 @@ feature_dict['Patient Experience'] = [
     'H_COMP_7_STAR_RATING',
     'H_GLOB_STAR_RATING', # H-HSP-RATING + H-RECMND / 2
     'H_INDI_STAR_RATING', # H-CLEAN-HSP + H-QUIET-HSP / 2
-    'O-COMP-1',
-    'O-COMP-2',
-    'O-COMP-3',
-    'O-PATIENT-RATE',
-    'O-PATIENT-REC',
     'H_COMP_1_LINEAR_SCORE',
     'H_COMP_2_LINEAR_SCORE',
     'H_COMP_3_LINEAR_SCORE',
@@ -203,6 +200,13 @@ feature_dict['Patient Experience'] = [
     'H_COMP_8_LINEAR_SCORE',
     'H_COMP_9_LINEAR_SCORE',
     'H_SYMP_LINEAR_SCORE',
+    
+    # Outpatient (OAS CAHPS) measures, listed after the inpatient (HCAHPS) ones
+    'O-COMP-1',
+    'O-COMP-2',
+    'O-COMP-3',
+    'O-PATIENT-RATE',
+    'O-PATIENT-REC',
     ]
     
 feature_dict['Patient Experience (std)'] = [
@@ -214,12 +218,6 @@ feature_dict['Patient Experience (std)'] = [
     'std_H_COMP_7_STAR_RATING', 
     'std_H_GLOB_STAR_RATING', 
     'std_H_INDI_STAR_RATING',
-    
-    'std_O-COMP-1',
-    'std_O-COMP-2',
-    'std_O-COMP-3',
-    'std_O-PATIENT-RATE',
-    'std_O-PATIENT-REC',
     
     'std_H_COMP_1_LINEAR_SCORE',
     'std_H_COMP_2_LINEAR_SCORE',
@@ -236,39 +234,46 @@ feature_dict['Patient Experience (std)'] = [
     'std_H_COMP_9_LINEAR_SCORE',
     'std_H_SYMP_LINEAR_SCORE',
     
+    'std_O-COMP-1',
+    'std_O-COMP-2',
+    'std_O-COMP-3',
+    'std_O-PATIENT-RATE',
+    'std_O-PATIENT-REC',
     ]
 
 feature_dict['Patient Experience labels'] = [
-    'Nurse Communication',
-    'Doctor Communication',
-    'Staff responsiveness',
-    'Communication about medicines',
-    'Discharge information',
-    'Care transition',
-    'Hospital rating', # H-HSP-RATING + H-RECMND / 2
-    'Cleanliness and Quietness', # H-CLEAN-HSP + H-QUIET-HSP / 2
+    # Star-rating (to 2025) and linear-score (2026 on) versions share a label, so they are
+    # shown as one measure. H_GLOB (to 2025) averages hospital rating and recommend, so it
+    # is kept apart from H_HSP_RATING (2026 on, rating alone).
+    'Nurse Communication (H-COMP-1)',
+    'Doctor Communication (H-COMP-2)',
+    'Staff responsiveness (H-COMP-3)',
+    'Communication about medicines (H-COMP-5)',
+    'Discharge information (H-COMP-6)',
+    'Care transition (H-COMP-7)',
+    'Hospital rating & recommend (H-GLOB)', # H-HSP-RATING + H-RECMND / 2
+    'Cleanliness and Quietness (H-INDI)', # H-CLEAN-HSP + H-QUIET-HSP / 2
     
-    'Hospital cleanliness (OAS)',
-    'Clear and complete information about procedure (OAS)',
-    'Written information and preparation for recovery (OAS)',
-    'Hospital rating (OAS)',
-    'Recommend hospital (OAS)',
+    'Nurse Communication (H-COMP-1)',
+    'Doctor Communication (H-COMP-2)',
+    'Staff responsiveness (H-COMP-3)',
+    'Communication about medicines (H-COMP-5)',
+    'Discharge information (H-COMP-6)',
+    'Care transition (H-COMP-7)',
+    'Hospital cleanliness (H-CLEAN)',
+    'Hospital quietness (H-QUIET)',
+    'Recommend hospital (H-RECMND)',
+    'Hospital rating (H-HSP-RATING)',
     
-    'Nurse Communication',
-    'Doctor Communication',
-    'Staff responsiveness',
-    'Communication about medicines',
-    'Discharge information',
-    'Care transition',
-    'Hospital cleanliness',
-    'Hospital quietness',
-    'Recommend hospital',
-    'Hospital rating',
+    'Restfulness of Hospital Environment (H-COMP-8)',
+    'Care Coordination (H-COMP-9)',
+    'Info. on symptoms during recovery at home (H-SYMP)',
     
-    'Restfulness of Hospital Environment',
-    'Care Coordination',
-    'Info. on symptoms during recovery at home',
-    
+    'Professional care and clean facility (O-COMP-1)',
+    'Clear and complete information about procedure (O-COMP-2)',
+    'Preparation for discharge and recovery (O-COMP-3)',
+    'Facility rating (O-PATIENT-RATE)',
+    'Recommend facility (O-PATIENT-REC)',
     ]
 
                                         

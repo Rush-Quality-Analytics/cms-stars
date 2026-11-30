@@ -555,6 +555,12 @@ def create_layout(app):
                                         style={'margin': '10px 0 0 20px'},
                                         ),
                                     html.Div(id="data_report_plot6"),
+                                    # Downloads the figure above as a PNG, with only the visible traces in its legend
+                                    dbc.Button("Download figure (PNG)", id="dl-domain-ts", n_clicks=0, size="sm",
+                                               style={"margin-top": "8px", "font-size": 13}),
+                                    # Labels of the domains the user has hidden in that plot (by clicking
+                                    # the legend), so they stay hidden when the score type changes
+                                    dcc.Store(id="domain-ts-hidden", data=[]),
                                     ],
                                     style={'backgroundColor': '#4d4d4d'},
                                     ),
@@ -685,6 +691,12 @@ def create_layout(app):
                                         style={'margin': '10px 0 0 20px'},
                                         ),
                                     html.Div(id="data_report_plot5"),
+                                    # Downloads the figure above as a PNG, with only the visible traces in its legend
+                                    dbc.Button("Download figure (PNG)", id="dl-measure-ts", n_clicks=0, size="sm",
+                                               style={"margin-top": "8px", "font-size": 13}),
+                                    # Labels of the measures the user has hidden in that plot (by clicking
+                                    # the legend), so they stay hidden when the score type changes
+                                    dcc.Store(id="ts-hidden", data=[]),
                                     ],
                                     style={'backgroundColor': '#4d4d4d'},
                                     ),
@@ -730,6 +742,9 @@ def create_layout(app):
                                                'alignItems': 'center', 'padding': '10px 20px 0 20px'},
                                         ),
                                     html.Div(id='trend-plot'),
+                                    # Downloads the figure above as a PNG, with only the visible traces in its legend
+                                    dbc.Button("Download figure (PNG)", id="dl-trend", n_clicks=0, size="sm",
+                                               style={"margin-top": "8px", "font-size": 13}),
                                     html.P(id='trend-note',
                                            style={'fontSize': 14, 'color': 'white',
                                                   'padding': '0 20px 15px 20px', 'margin': 0}),
@@ -790,6 +805,9 @@ def create_layout(app):
                                            'alignItems': 'center', 'padding': '10px 20px 0 20px'},
                                     ),
                                 html.Div(id='funnel-plot'),
+                                # Downloads the figure above as a PNG, with only the visible traces in its legend
+                                dbc.Button("Download figure (PNG)", id="dl-funnel", n_clicks=0, size="sm",
+                                           style={"margin-top": "8px", "font-size": 13}),
                                 html.P(id='funnel-note',
                                        style={'fontSize': 14, 'color': 'white',
                                               'padding': '0 20px 15px 20px', 'margin': 0}),
@@ -1158,8 +1176,9 @@ def create_layout(app):
                              ),
             
             
-                dbc.Button("View map of filtered hospitals",
-                           id="open-this",
+                # Explain performance changes: why the summary score changed from the prior year
+                dbc.Button("Explain performance changes",
+                           id="open-explain",
                             n_clicks=0,
                             className="custom-button",
                             style={
@@ -1169,56 +1188,55 @@ def create_layout(app):
                                 'margin-left': '3%',
                                 'margin-top': '1%',
                                 'width': '30%',
-                                #'white-space': 'normal',  # Allow text to wrap
-                                #'overflow': 'hidden',  # Optional: Hide any overflow
-                                #'word-wrap': 'break-word',  # Optional: Break long words
                                 },
                            ),
                 dbc.Modal(
                     [dbc.ModalBody([
-                    
                         html.Div(
-                            id="map1",
                             children=[
-                                html.B(id="map-header"),
-                                html.Hr(),
-                            
-                                dcc.Loading(
-                                    id="loading-map1",
-                                    type="default",
-                                    fullscreen=False,
-                                    children=[dcc.Graph(id="map_plot1"),],),
+                                # Did the summary score improve or worsen from the prior year?
+                                html.Div([
+                                    html.H5(id="explain-header",
+                                            style={'color': 'white', 'display': 'block',
+                                                   'padding': '15px 20px 0 20px'}),
+                                    html.Div(id="explain-status",
+                                             style={'color': 'white', 'fontSize': 16,
+                                                    'padding': '10px 20px 15px 20px'}),
+                                    ],
+                                    style={'backgroundColor': '#4d4d4d'},
+                                    ),
+                                # Part 1: retired measures (worsened) or new measures (improved)
+                                html.Div(id="explain-part1"),
+                                # Part 2: worsening (or improvement) of measures used in both years
+                                html.Div(id="explain-part2"),
+                                # Part 3: low or high denominators (volume)
+                                html.Div(id="explain-part3"),
+                                # Part 4: star reduction due to the Safety of Care score
+                                html.Div(id="explain-part4"),
                             ],
-                            style={'width': '100%',
-                                         #'border-radius': '15px',
-                                         #'box-shadow': '1px 1px 1px grey',
-                                         #'background-color': '#f0f0f0',
-                                         #'padding': '10px',
-                                         #'margin-bottom': '10px',
-                                         "align-items": "center",
-                                    },
+                            style={'width': '100%', 'background-color': '#303030'},  # dark theme
                         ),
-                    
                         html.Br(),
                         ],
+                        style={'background-color': '#303030'},  # dark theme
                         ),
                     dbc.ModalFooter(
-                            dbc.Button("Close", 
-                                       id="close-this", 
+                            dbc.Button("Close",
+                                       id="close-explain",
                                        className="ml-auto",
                                        style={"background-color": "#2a8cff",
                                               'width': '30%',
                                               'font-size': 14,
                                               },
                                        ),
-                            style={ "background-color": "#696969",
-                                "display": "flex",
-                                "justify-content": "center",  # Center horizontally
-                                "align-items": "center",  # Center vertically)
-                                },
+                            style={"background-color": "#696969",
+                                   "display": "flex",
+                                   "justify-content": "center",
+                                   "align-items": "center",
+                                   },
                             ),
                     ],
-                    id="modal-choose_this",
+                    id="modal-explain",
                     is_open=False,
                     centered=True,
                     autoFocus=True,
@@ -1355,73 +1373,6 @@ def create_layout(app):
                     backdrop=True,
                     ),
 
-                # Explain performance changes: why the summary score changed from the prior year
-                dbc.Button("Explain performance changes",
-                           id="open-explain",
-                            n_clicks=0,
-                            className="custom-button",
-                            style={
-                                'font-size': 14,
-                                'display': 'inline-block',
-                                'vertical-align': 'top',
-                                'margin-left': '2%',
-                                'margin-top': '1%',
-                                'width': '30%',
-                                },
-                           ),
-                dbc.Modal(
-                    [dbc.ModalBody([
-                        html.Div(
-                            children=[
-                                # Did the summary score improve or worsen from the prior year?
-                                html.Div([
-                                    html.H5(id="explain-header",
-                                            style={'color': 'white', 'display': 'block',
-                                                   'padding': '15px 20px 0 20px'}),
-                                    html.Div(id="explain-status",
-                                             style={'color': 'white', 'fontSize': 16,
-                                                    'padding': '10px 20px 15px 20px'}),
-                                    ],
-                                    style={'backgroundColor': '#4d4d4d'},
-                                    ),
-                                # Part 1: retired measures (worsened) or new measures (improved)
-                                html.Div(id="explain-part1"),
-                                # Part 2: worsening (or improvement) of measures used in both years
-                                html.Div(id="explain-part2"),
-                                # Part 3: low or high denominators (volume)
-                                html.Div(id="explain-part3"),
-                            ],
-                            style={'width': '100%', 'background-color': '#303030'},  # dark theme
-                        ),
-                        html.Br(),
-                        ],
-                        style={'background-color': '#303030'},  # dark theme
-                        ),
-                    dbc.ModalFooter(
-                            dbc.Button("Close",
-                                       id="close-explain",
-                                       className="ml-auto",
-                                       style={"background-color": "#2a8cff",
-                                              'width': '30%',
-                                              'font-size': 14,
-                                              },
-                                       ),
-                            style={"background-color": "#696969",
-                                   "display": "flex",
-                                   "justify-content": "center",
-                                   "align-items": "center",
-                                   },
-                            ),
-                    ],
-                    id="modal-explain",
-                    is_open=False,
-                    centered=True,
-                    autoFocus=True,
-                    size="xl",
-                    keyboard=True,
-                    fade=True,
-                    backdrop=True,
-                    ),
             
                 ],
             style={'width': '96%', 

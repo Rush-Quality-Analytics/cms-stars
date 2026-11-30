@@ -2,7 +2,7 @@
 interacts with it). They are registered with Dash through the dash.callback
 decorator, so importing this module is enough to register them."""
 
-from dash import callback, ctx
+from dash import callback, clientside_callback, ClientsideFunction, ctx
 from dash import dcc, html
 from dash.dependencies import Input, Output, State
 from dash import dash_table
@@ -101,6 +101,56 @@ for _label, _measures in {
         DEN_COLUMNS[_m] = [(_m + '_DEN', _label, 0)]
 
 
+# ---------------------------------------------------------------------------
+# One fixed color per measure (by label), used wherever the measure appears in the
+# "Examine individual measures" figures, so that, e.g., OP-8 is always the same color.
+# Colors are assigned in each domain's measure order; no domain has more than 24 labels.
+# ---------------------------------------------------------------------------
+MEASURE_PALETTE = px.colors.qualitative.Light24
+MEASURE_LABELS = {}   # measure column (raw or 'std_') -> label
+MEASURE_COLORS = {}   # label -> color
+for _d in ['Patient Experience', 'Readmission', 'Mortality', 'Safety of Care', 'Timely and Effective Care']:
+    _labs = features.feature_dict[_d + ' labels']
+    for _key in (_d, _d + ' (std)'):
+        for _m, _lab in zip(features.feature_dict[_key], _labs):
+            MEASURE_LABELS.setdefault(_m, _lab)
+    for _i, _lab in enumerate(dict.fromkeys(_labs)):
+        MEASURE_COLORS.setdefault(_lab, MEASURE_PALETTE[_i % len(MEASURE_PALETTE)])
+
+
+def measure_color(measure):
+    """Fixed color for a measure column (raw or 'std_')."""
+    return MEASURE_COLORS.get(MEASURE_LABELS.get(measure))
+
+
+# One fixed color per domain (and the summary score) in the "Scores across domains"
+# time series; the colors are Plotly's defaults in the order the lines are drawn.
+DOMAIN_COLORS = dict(zip(features.feature_dict['Stars Domains'] + ['Stars Summary Score'],
+                         px.colors.qualitative.Plotly))
+
+
+NO_FILTERED_MSG = ("You either haven't selected any hospitals or the filters you chose left you "
+                   "with no hospitals to analyze.")
+
+
+def comparison_mask(hospital, compare, option_hospitals):
+    """Rows of main_df in the comparison set chosen with the switch in "Examine individual
+    measures": the hospitals in the focal hospital's Stars peer group in each release year
+    (as the table defines it), or the filtered hospitals. The focal hospital is always
+    included. Returns a boolean Series aligned with main_df, or None when the filtered
+    set is empty."""
+    names = main_df['Name and Num']
+    if compare == 'Selected hospitals':
+        if not option_hospitals:
+            return None
+        return names.isin(set(option_hospitals) | {hospital})
+    focal = main_df.loc[names == hospital, ['Release year', 'cnt_grp']]
+    mask = pd.Series(False, index=main_df.index)
+    for yr, grp in zip(focal['Release year'], focal['cnt_grp']):
+        mask |= (main_df['Release year'] == yr) & main_df['cnt_grp'].isin([grp])
+    return mask
+
+
 # Dark theme for the tables in the "Examine measure domains" and
 # "Examine individual measures" pop-ups.
 # (Cell sizes stay in each table's style_cell; colors are set here.)
@@ -155,7 +205,6 @@ def prior_release_year(yr1, yrs):
 # with its "close-..." button. Columns: modal id, open-button id,
 # close-button id, and whether to skip the call when the page first loads.
 MODALS = [
-    ("modal-choose_this",     "open-this",            "close-this",            True),
     ("modal-choose_that",     "open-that",            "close-that",            True),
     ("modal-choose_theother", "open-theother",        "close-theother",        True),
     ("modal-choose_what-if",  "open-what-if",         "close-what-if",         True),
@@ -202,20 +251,6 @@ def update_header_text(hospital):
         
   
     
-@callback(Output("map-header", 'children'),
-              [Input("option_hospitals", 'children'),
-              ],
-            )
-def update_map_header(filtered_hospitals):
-    
-    if filtered_hospitals is None:
-        raise PreventUpdate
-    
-    else:
-        return "Your filters produced " + str(len(filtered_hospitals)) + " hospitals. Not all hospitals will have data or stars results for each year."
-
-
-
 def _describe_selection(values, full, max_listed=4):
     """Short description of a multi-select filter: 'all', 'none', the values, or 'k of n'."""
     full = set(full)
@@ -347,60 +382,6 @@ def update_hospitals(bed_range, n_clicks1, n_clicks3, n_clicks4, states_vals, ht
 def update_download(n_clicks):
     return dcc.send_data_frame(main_df.to_csv, "data.csv")
     
-
-@callback(
-     Output("map_plot1", "figure"),
-     [Input('beds1', 'value'), 
-      Input("close-centered1", "n_clicks"),
-      Input("close-centered3", "n_clicks"),
-      Input("close-centered4", "n_clicks"),
-      Input("option_hospitals", 'children'),
-      ],
-    )
-def update_map_plot1(beds, n_clicks1, n_clicks3, n_clicks4, filtered_hospitals):
-    
-    figure = go.Figure()
-    figure.add_trace(go.Scattermapbox())
-    figure.update_layout(
-        autosize=True, hovermode='closest',
-        mapbox=dict(
-            accesstoken='pk.eyJ1Ijoia2xvY2V5IiwiYSI6ImNrYm9uaWhoYjI0ZDcycW56ZWExODRmYzcifQ.Mb27BYst186G4r5fjju6Pw',
-            bearing=0, center=go.layout.mapbox.Center(lat=39, lon=-98),
-            pitch=20, zoom=3, style='light',
-        )
-    )
-
-    figure.update_layout(height=300, margin={"r":0,"t":0,"l":0,"b":0},)
-    
-    if filtered_hospitals is None or filtered_hospitals == []:
-        return figure
-    
-    tdf = main_df[main_df['Name and Num'].isin(filtered_hospitals)]
-    tdf = tdf.filter(items=['Name and Num', 'Facility ID', 'Lat', 'Lon'], axis=1)
-    
-    tdf.drop_duplicates(inplace=True)
-    
-    figure = go.Figure()
-    figure.add_trace(go.Scattermapbox(
-        lon = tdf['Lon'],
-        lat = tdf['Lat'],
-        text = tdf['Name and Num'],
-        marker = dict(size = 10, color = 'rgb(0, 170, 255)', opacity = 0.8),
-        ),)
-        
-    figure.update_layout(
-        autosize=True, hovermode='closest',
-        mapbox=dict(
-            accesstoken='pk.eyJ1Ijoia2xvY2V5IiwiYSI6ImNrYm9uaWhoYjI0ZDcycW56ZWExODRmYzcifQ.Mb27BYst186G4r5fjju6Pw',
-            bearing=0, center=go.layout.mapbox.Center(lat=39, lon=-98),
-            pitch=20, zoom=3, style='light',))
-
-    figure.update_layout(height=300, margin={"r":0,"t":0,"l":0,"b":0})
-    
-    return figure
-
-
-
 
 @callback(
      [Output("boxtext1", "children"),
@@ -1404,7 +1385,7 @@ def update_panel4(hospital, option_hospitals, compare, domain, score_type, yr):
             option_hospitals.remove(hospital)
             
         
-        tdf_main = main_df.copy() #[main_df['Name and Num'].isin(option_hospitals + [hospital])]
+        tdf_main = main_df[main_df['Name and Num'].isin(option_hospitals + [hospital])].copy()
         tdf_main_LY = tdf_main[tdf_main['Release year'] == yr1]
         
         if yr1 == 2021:
@@ -1685,6 +1666,25 @@ def _wrap(label, width=TS_LEGEND_WRAP_CHARS):
     return '<br>'.join(lines), len(lines)
 
 
+def _column_major_slots(n, n_cols=TS_LEGEND_COLS):
+    """
+    Legend slot (0, 1, 2, ... filled row by row, as Plotly does) for each of n
+    entries, so that the entries read top to bottom down each column, then
+    left to right across columns. Only the last row can be short, so the left
+    columns get one more entry than the right ones when n is not a multiple of
+    n_cols. Returns a list: slot of entry i.
+    """
+    if n == 0:
+        return []
+    n_rows = -(-n // n_cols)                     # ceiling
+    n_full = n - (n_rows - 1) * n_cols           # columns with n_rows entries
+    slots = []
+    for c in range(n_cols):
+        for r in range(n_rows if c < n_full else n_rows - 1):
+            slots.append(r * n_cols + c)
+    return slots
+
+
 def _legend_height_px(line_counts, n_cols=TS_LEGEND_COLS):
     """
     Height of the legend band. Entries fill rows of n_cols in trace order;
@@ -1730,14 +1730,16 @@ def _group_by_label(pairs):
     return groups
 
 
-def _percentile_series(measure, hospital):
+def _percentile_series(measure, hospital, keep=None):
     """
-    Percentile (0-100) of `hospital` on `measure`, ranked against all hospitals
-    with a non-missing value in the same release year.
+    Percentile (0-100) of `hospital` on `measure`, ranked against the hospitals
+    with a non-missing value in the same release year: all of them, or only the
+    rows of main_df where `keep` (a boolean Series, see comparison_mask) is True.
     Returns a DataFrame with columns ['Release year', 'y'], sorted by year.
     """
+    src = main_df if keep is None else main_df[keep]
     tmp = (
-        main_df[['Release year', 'Name and Num', measure]]
+        src[['Release year', 'Name and Num', measure]]
         .dropna(subset=[measure])
     )
     tmp = tmp.assign(
@@ -1780,7 +1782,7 @@ def _observed_infections(df, hai):
     return (df[hai] * df[hai + '_DEN_PRED']).round()
 
 
-def _den_hover_series(measure, hospital):
+def _den_hover_series(measure, hospital, keep=None):
     """
     Hover text giving `hospital`'s denominator(s) for `measure` in each release
     year, with the percentile of each denominator. Percentiles rank against all
@@ -1801,7 +1803,8 @@ def _den_hover_series(measure, hospital):
 
     den_cols = [c for c, _, _ in specs]
     cols = list(dict.fromkeys(['Release year', 'Name and Num', measure, base] + den_cols))
-    tmp = main_df[cols].dropna(subset=[measure])
+    # keep (optional): rank only within the comparison set (see comparison_mask)
+    tmp = (main_df if keep is None else main_df[keep])[cols].dropna(subset=[measure])
     is_hosp = tmp['Name and Num'] == hospital
     out = tmp.loc[is_hosp, ['Release year']].copy()
     out['den_text'] = ''
@@ -1833,17 +1836,19 @@ def _den_hover_series(measure, hospital):
         Input("compare-select3", "value"),
         Input("domain-select1", "value"),
         Input("score-select1", "value"),
+        Input("option_hospitals", "children"),
     ],
+    [State("ts-hidden", "data")],
 )
-def update_measure_timeseries(hospital, compare, domain, score_type):
+def update_measure_timeseries(hospital, compare, domain, score_type, option_hospitals, hidden):
 
     if hospital is None or domain is None or score_type is None:
         return None
 
     # ---------- COMPARISON SET (from the switch) ----------
-    set_select = 'Selected hospitals' if compare == 'Selected hospitals' else 'Measures group'
-    # NOTE: set_select is not yet used below (the original branch was `pass`);
-    # it is retained so the selection logic is ready when you need it.
+    keep = comparison_mask(hospital, compare, option_hospitals)
+    if keep is None:
+        return html.P(NO_FILTERED_MSG, style={'color': 'white', 'fontSize': 16})
 
     hosp_df = main_df[main_df['Name and Num'] == hospital]
     if hosp_df.empty:
@@ -1863,8 +1868,8 @@ def update_measure_timeseries(hospital, compare, domain, score_type):
         # each column and release year), then stitch them into one series.
         # Each part also carries that column's denominator hover text.
         parts = [
-            (_percentile_series(m, hospital) if is_pct else _value_series(hosp_df, m))
-            .merge(_den_hover_series(m, hospital), on='Release year', how='left')
+            (_percentile_series(m, hospital, keep) if is_pct else _value_series(hosp_df, m))
+            .merge(_den_hover_series(m, hospital, keep), on='Release year', how='left')
             for m in cols
         ]
         ts = (
@@ -1892,16 +1897,28 @@ def update_measure_timeseries(hospital, compare, domain, score_type):
                 y=ts['y'],
                 mode='markers' if ts.shape[0] < 2 else 'lines+markers',
                 name=legend_text,           # full label, wrapped onto lines
+                meta=lab,                   # identifies the trace for the hidden-measures store
+                visible='legendonly' if lab in (hidden or []) else True,
+                line=dict(color=MEASURE_COLORS.get(lab)),     # fixed color per measure
+                marker=dict(color=MEASURE_COLORS.get(lab)),
                 connectgaps=False,
                 hovertemplate=hover,        # full label on one line
                 customdata=ts['den_text'].fillna('').tolist(),
             )
         )
 
+    # ---------- LEGEND ORDER: top to bottom down each column ----------
+    # legendrank sets each entry's place in the legend (Plotly fills rows); the
+    # line counts are put in that order so the legend band height stays right.
+    slots = _column_major_slots(len(fig.data))
+    for trace, slot in zip(fig.data, slots):
+        trace.legendrank = slot + 1
+    by_slot = [n for _, n in sorted(zip(slots, legend_line_counts))]
+
     # ---------- GEOMETRY: fixed plot area, variable legend band ----------
     margin_top = (
         TS_MARGIN_TOP_BASE
-        + _legend_height_px(legend_line_counts)
+        + _legend_height_px(by_slot)
         + TS_LEGEND_PAD_PX
     )
 
@@ -1943,10 +1960,35 @@ def update_measure_timeseries(hospital, compare, domain, score_type):
     height = f"calc({TS_PLOT_VW}vw + {margin_top + TS_MARGIN_BOTTOM}px)"
 
     return dcc.Graph(
+        id="measure-ts-graph",
         figure=fig,
-        config={"responsive": True},
+        config={"responsive": True, "modeBarButtonsToRemove": ["toImage"]},   # download via the "Download figure (PNG)" button
         style={"height": height},
     )
+
+
+@callback(
+    Output("ts-hidden", "data"),
+    Input("measure-ts-graph", "restyleData"),
+    [State("measure-ts-graph", "figure"),
+     State("ts-hidden", "data")],
+    prevent_initial_call=True,
+)
+def update_ts_hidden(restyle, fig, hidden):
+    """Record which measures are hidden in the measures-over-time plot after a legend
+    click (single click toggles one trace; double click isolates one), so that
+    update_measure_timeseries can keep them hidden when it redraws the plot."""
+    if not restyle or not fig or 'visible' not in restyle[0]:
+        raise PreventUpdate
+    vis, idx = restyle[0]['visible'], restyle[1]
+    if not isinstance(vis, list):
+        vis = [vis] * len(idx)
+    labels = [t.get('meta') for t in fig.get('data', [])]
+    hidden = set(hidden or [])
+    for v, i in zip(vis, idx):
+        if i < len(labels) and labels[i]:
+            (hidden.discard if v is True else hidden.add)(labels[i])
+    return sorted(hidden)
 
 
 # ---------------------------------------------------------------------------
@@ -1971,12 +2013,7 @@ def update_funnel_measures(domain, current):
     """Measures in the domain that have denominator data in some year."""
     if domain is None:
         return [], None
-    options = []
-    for m, lab in zip(features.feature_dict[domain], features.feature_dict[domain + ' labels']):
-        specs = DEN_COLUMNS.get(m, [])
-        if (m in main_df.columns and specs and specs[0][0] in main_df.columns
-                and (main_df[m].notna() & main_df[specs[0][0]].notna()).any()):
-            options.append({'label': f"{m}: {lab}", 'value': m})
+    options = _den_measure_options(domain)
     values = [o['value'] for o in options]
     value = current if current in values else (values[0] if values else None)
     return options, value
@@ -1995,8 +2032,9 @@ def update_funnel_years(measure, current):
                'display': 'block' if (measure or '').startswith('HAI_') else 'none'}
     if measure is None:
         return [], None, x_style
-    den = DEN_COLUMNS[measure][0][0]
-    has = main_df[measure].notna() & main_df[den].notna()
+    has = pd.Series(False, index=main_df.index)
+    for v in _den_versions(measure):       # all versions of the measure (e.g., renamed by CMS)
+        has |= main_df[v].notna() & main_df[DEN_COLUMNS[v][0][0]].notna()
     yrs = sorted(int(y) for y in main_df.loc[has, 'Release year'].unique())
     options = [{'label': year_label(y), 'value': y} for y in yrs]
     value = current if current in yrs else (yrs[-1] if yrs else None)
@@ -2010,15 +2048,18 @@ def update_funnel_years(measure, current):
      Input('funnel-score', 'value'),     # independent of the line plot's score type
      Input('funnel-measure', 'value'),
      Input('funnel-year', 'value'),
-     Input('funnel-x', 'value')],
+     Input('funnel-x', 'value'),
+     Input('compare-select3', 'value'),
+     Input('option_hospitals', 'children')],
 )
-def update_funnel_plot(hospital, score_type, measure, yr, x_choice):
+def update_funnel_plot(hospital, score_type, measure, yr, x_choice, compare, option_hospitals):
 
     if measure is None:
         return None, "No volume data for this domain."
     if yr is None or score_type is None:
         return None, ""
 
+    measure = _den_version_for_year(measure, yr)   # e.g., Hybrid_HWR in years after READM_30_HOSP_WIDE
     specs = DEN_COLUMNS[measure]
     is_hai = measure.startswith('HAI_')
     x_col, x_lab, x_dec = specs[1] if (is_hai and x_choice == 'vol') else specs[0]
@@ -2027,10 +2068,16 @@ def update_funnel_plot(hospital, score_type, measure, yr, x_choice):
     if y_col not in main_df.columns:
         return None, f"No {score_type.lower()} for this measure."
 
-    cols = list(dict.fromkeys(['Name and Num', y_col, measure] + [c for c, _, _ in specs]))
-    d = main_df.loc[main_df['Release year'] == int(yr), cols].dropna(subset=[y_col])
+    keep = comparison_mask(hospital, compare, option_hospitals)
+    if keep is None:
+        return None, NO_FILTERED_MSG
+    set_desc = ("filtered hospitals" if compare == 'Selected hospitals'
+                else "hospitals in the selected hospital's Stars peer group")
 
-    # Percentiles rank against all hospitals with a score that year, as in the line plot.
+    cols = list(dict.fromkeys(['Name and Num', y_col, measure] + [c for c, _, _ in specs]))
+    d = main_df.loc[(main_df['Release year'] == int(yr)) & keep, cols].dropna(subset=[y_col])
+
+    # Percentiles rank within the comparison set with a score that year, as in the line plot.
     d = d.assign(y=d[y_col].rank(pct=True) * 100 if score_type == 'Percentiles' else d[y_col])
     if is_hai:
         d = d.assign(obs=_observed_infections(d, measure))
@@ -2060,7 +2107,7 @@ def update_funnel_plot(hospital, score_type, measure, yr, x_choice):
 
     # ---------- empirical limits ----------
     n = len(d)
-    note = f"{n:,} hospitals with a score and a {x_lab.lower()} value in {year_label(int(yr))}."
+    note = f"{n:,} {set_desc} with a score and a {x_lab.lower()} value in {year_label(int(yr))}."
     if n >= FUNNEL_MIN_HOSPITALS:
         n_bins = int(min(FUNNEL_MAX_BINS, max(FUNNEL_MIN_BINS, n // FUNNEL_PER_BIN)))
         bins = pd.qcut(d[x_col].rank(method='first'), n_bins, labels=False)
@@ -2076,7 +2123,7 @@ def update_funnel_plot(hospital, score_type, measure, yr, x_choice):
                                 ('lo', '2.5th percentile', 'dash')]:
             fig.add_trace(go.Scatter(
                 x=lim['x'], y=lim[col], mode='lines', name=name,
-                line=dict(color='#f0ad4e', dash=dash, width=2),
+                line=dict(color=measure_color(measure) or '#f0ad4e', dash=dash, width=2),
                 hovertemplate=f"{name}: %{{y:.3f}}<extra></extra>" if not is_pct
                               else f"{name}: %{{y:.1f}}<extra></extra>",
             ))
@@ -2097,7 +2144,7 @@ def update_funnel_plot(hospital, score_type, measure, yr, x_choice):
         sel = d[is_sel]
         fig.add_trace(go.Scatter(
             x=sel[x_col], y=sel['y'], mode='markers', name='Selected hospital',
-            marker=dict(color='#00cc96', size=14, line=dict(color='white', width=2)),
+            marker=dict(color=measure_color(measure), size=14, line=dict(color='white', width=2)),
             text=sel['hover'], hovertemplate="%{text}<extra></extra>",
         ))
     else:
@@ -2117,7 +2164,7 @@ def update_funnel_plot(hospital, score_type, measure, yr, x_choice):
     if score_type == 'Standardized scores':
         fig.add_hline(y=0, line_dash="dot", line_color="white")
 
-    return dcc.Graph(figure=fig, config={"responsive": True},
+    return dcc.Graph(id="funnel-graph", figure=fig, config={"responsive": True, "modeBarButtonsToRemove": ["toImage"]},
                      style={"height": f"calc({TS_PLOT_VW}vw + 100px)"}), note
 
 
@@ -2126,15 +2173,46 @@ def update_funnel_plot(hospital, score_type, measure, yr, x_choice):
 # an upper panel and the denominator by year in a lower panel, sharing the
 # year axis.
 # ---------------------------------------------------------------------------
+def _has_den_data(m):
+    """True if measure column m has a score and a denominator in some year."""
+    specs = DEN_COLUMNS.get(m, [])
+    return (m in main_df.columns and bool(specs) and specs[0][0] in main_df.columns
+            and bool((main_df[m].notna() & main_df[specs[0][0]].notna()).any()))
+
+
+def _den_versions(m):
+    """Columns that are versions of the same measure as m (same label; CMS renamed some
+    measures, e.g., READM_30_HOSP_WIDE became Hybrid_HWR), with denominator data, in the
+    order of features.py. The time-series plot already joins them by label."""
+    lab = MEASURE_LABELS.get(m)
+    for d in ['Patient Experience', 'Readmission', 'Mortality', 'Safety of Care', 'Timely and Effective Care']:
+        if m in features.feature_dict[d]:
+            out = [x for x, l in zip(features.feature_dict[d], features.feature_dict[d + ' labels'])
+                   if l == lab and _has_den_data(x)]
+            return out or [m]
+    return [m]
+
+
 def _den_measure_options(domain):
-    """Dropdown options for the measures in `domain` that have denominator data in some year."""
-    options = []
+    """Dropdown options for the measures in `domain` that have denominator data in some
+    year, shown by label alone (e.g., '30-Day readmission rate, HIP KNEE'). Versions of one
+    measure (same label, e.g., READM_30_HOSP_WIDE and Hybrid_HWR) are one option; its value
+    is the first version's column."""
+    groups = {}
     for m, lab in zip(features.feature_dict[domain], features.feature_dict[domain + ' labels']):
-        specs = DEN_COLUMNS.get(m, [])
-        if (m in main_df.columns and specs and specs[0][0] in main_df.columns
-                and (main_df[m].notna() & main_df[specs[0][0]].notna()).any()):
-            options.append({'label': f"{m}: {lab}", 'value': m})
-    return options
+        if _has_den_data(m):
+            groups.setdefault(lab, []).append(m)
+    return [{'label': lab, 'value': ms[0]} for lab, ms in groups.items()]
+
+
+def _den_version_for_year(m, yr):
+    """The version of measure m with a score and a denominator in release year yr."""
+    for v in _den_versions(m):
+        den = DEN_COLUMNS[v][0][0]
+        rows = main_df['Release year'] == int(yr)
+        if (main_df.loc[rows, v].notna() & main_df.loc[rows, den].notna()).any():
+            return v
+    return m
 
 
 @callback(
@@ -2167,9 +2245,11 @@ def update_trend_x(measure):
     [Input('hospital-select1b', 'value'),
      Input('trend-measure', 'value'),
      Input('trend-score', 'value'),
-     Input('trend-x', 'value')],
+     Input('trend-x', 'value'),
+     Input('compare-select3', 'value'),
+     Input('option_hospitals', 'children')],
 )
-def update_trend_plot(hospital, measure, score_type, x_choice):
+def update_trend_plot(hospital, measure, score_type, x_choice, compare, option_hospitals):
 
     if measure is None:
         return None, "No volume data for this domain."
@@ -2178,22 +2258,34 @@ def update_trend_plot(hospital, measure, score_type, x_choice):
 
     specs = DEN_COLUMNS[measure]
     is_hai = measure.startswith('HAI_')
-    bar_col, bar_lab, bar_dec = specs[1] if (is_hai and x_choice == 'vol') else specs[0]
+    _, bar_lab, bar_dec = specs[1] if (is_hai and x_choice == 'vol') else specs[0]
 
-    y_col = measure if score_type == 'Raw scores' else 'std_' + measure
-    if y_col not in main_df.columns:
-        return None, f"No {score_type.lower()} for this measure."
-
+    keep = comparison_mask(hospital, compare, option_hospitals)
+    if keep is None:
+        return None, NO_FILTERED_MSG
     hosp_df = main_df[main_df['Name and Num'] == hospital]
     is_pct = (score_type == 'Percentiles')
-    ts = _percentile_series(y_col, hospital) if is_pct else _value_series(hosp_df, y_col)
+
+    # One series from all versions of the measure (e.g., READM_30_HOSP_WIDE, then Hybrid_HWR),
+    # as in the time-series plot; the bar column of each version is renamed 'bar'.
+    parts = []
+    for v in _den_versions(measure):
+        v_specs = DEN_COLUMNS[v]
+        v_bar = (v_specs[1] if (is_hai and x_choice == 'vol') else v_specs[0])[0]
+        y_v = v if score_type == 'Raw scores' else 'std_' + v
+        if y_v not in main_df.columns or v_bar not in main_df.columns:
+            continue
+        part = _percentile_series(y_v, hospital, keep) if is_pct else _value_series(hosp_df, y_v)
+        parts.append(part.merge(_den_hover_series(y_v, hospital, keep), on='Release year', how='left')
+                         .merge(hosp_df[['Release year', v_bar]].rename(columns={v_bar: 'bar'}),
+                                on='Release year', how='left'))
+    if not parts:
+        return None, f"No {score_type.lower()} for this measure."
+    ts = pd.concat(parts, ignore_index=True)
     if ts.empty:
         return None, "The selected hospital has no values for this measure."
-
-    ts = (ts.merge(_den_hover_series(y_col, hospital), on='Release year', how='left')
-            .merge(hosp_df[['Release year', bar_col]], on='Release year', how='left')
-            .drop_duplicates(subset='Release year', keep='first')
-            .sort_values('Release year'))
+    ts = (ts.sort_values('Release year', kind='stable')
+            .drop_duplicates(subset='Release year', keep='first'))
     ts['den_text'] = ts['den_text'].fillna('')
 
     y_lab = TS_YLABELS.get(score_type, "Score")
@@ -2206,11 +2298,12 @@ def update_trend_plot(hospital, measure, score_type, x_choice):
     fig.add_trace(go.Scatter(
         x=ts['Release year'], y=ts['y'],
         mode='markers' if ts.shape[0] < 2 else 'lines+markers',
-        name=y_lab, line=dict(color='#3987e5', width=2), marker=dict(size=8),
+        name=y_lab, line=dict(color=measure_color(measure), width=2),
+        marker=dict(size=8, color=measure_color(measure)),
         text=hover, hovertemplate="%{text}<extra></extra>",
         ), row=1, col=1)
     fig.add_trace(go.Bar(
-        x=ts['Release year'], y=ts[bar_col], name=bar_lab,
+        x=ts['Release year'], y=ts['bar'], name=bar_lab,
         marker=dict(color='#888780'), width=0.5,
         text=hover, textposition='none', hovertemplate="%{text}<extra></extra>",
         ), row=2, col=1)
@@ -2230,12 +2323,12 @@ def update_trend_plot(hospital, measure, score_type, x_choice):
     fig.update_yaxes(title=bar_lab, rangemode='tozero', row=2, col=1)
 
     note = ""
-    n_missing = int(ts[bar_col].isna().sum())
+    n_missing = int(ts['bar'].isna().sum())
     if n_missing:
         note = (f"No {bar_lab.lower()} value for {n_missing} of the {ts.shape[0]} years "
                 "with a score (no bar shown).")
 
-    return dcc.Graph(figure=fig, config={"responsive": True},
+    return dcc.Graph(id="trend-graph", figure=fig, config={"responsive": True, "modeBarButtonsToRemove": ["toImage"]},
                      style={"height": f"calc({TS_PLOT_VW}vw + 120px)"}), note
 
 
@@ -2245,13 +2338,21 @@ def update_trend_plot(hospital, measure, score_type, x_choice):
         Input("hospital-select1b", "value"),
         Input("score-select2", "value"),
         Input("open-that", "n_clicks"),
+        Input("compare-select2", "value"),
+        Input("option_hospitals", "children"),
     ],
+    [State("domain-ts-hidden", "data")],
     prevent_initial_call=True
 )
-def update_domains_timeseries(hospital, score_type, n_clicks):
+def update_domains_timeseries(hospital, score_type, n_clicks, compare, option_hospitals, hidden):
 
     if hospital is None:
         return None
+
+    # Comparison set from the switch: peer group in each year, or the filtered hospitals
+    keep = comparison_mask(hospital, compare, option_hospitals)
+    if keep is None:
+        return html.P(NO_FILTERED_MSG, style={'color': 'white', 'fontSize': 16})
 
     hosp_df = main_df[main_df['Name and Num'] == hospital].copy()
     if hosp_df.empty:
@@ -2270,9 +2371,9 @@ def update_domains_timeseries(hospital, score_type, n_clicks):
         # ---------- BUILD TIME SERIES ----------
         if score_type == 'Percentiles':
 
-            # Compute percentiles relative to all hospitals in each release year
+            # Compute percentiles relative to the comparison set in each release year
             tmp = (
-                main_df[['Release year', 'Name and Num', m]]
+                main_df.loc[keep, ['Release year', 'Name and Num', m]]
                 .dropna(subset=[m])
                 .copy()
             )
@@ -2323,13 +2424,17 @@ def update_domains_timeseries(hospital, score_type, n_clicks):
                 y=yvalues,
                 mode=mode,
                 name=lab,
+                meta=lab,                   # identifies the trace for the hidden-domains store
+                visible='legendonly' if lab in (hidden or []) else True,
+                line=dict(color=DOMAIN_COLORS.get(lab)),     # fixed color per domain
+                marker=dict(color=DOMAIN_COLORS.get(lab)),
                 connectgaps=False,
                 hovertemplate=hover,
             )
         )
 
-    # Axis label
-    if score_type == 'Standardized scores':
+    # Axis label ('Domain scores' are standardized)
+    if score_type in ('Standardized scores', 'Domain scores'):
         ylab = "Standardized score"
     elif score_type == 'Percentiles':
         ylab = "Percentile"
@@ -2357,7 +2462,7 @@ def update_domains_timeseries(hospital, score_type, n_clicks):
     )
 
     # Reference line for standardized scores
-    if score_type == 'Standardized scores':
+    if score_type in ('Standardized scores', 'Domain scores'):
         fig.add_hline(
             y=0,
             line_dash="dot",
@@ -2367,13 +2472,51 @@ def update_domains_timeseries(hospital, score_type, n_clicks):
     height = str(30 + 1.5*len(labels)) + "vw"
 
     return dcc.Graph(
+        id="domain-ts-graph",
         figure=fig,
-        config={"responsive": True},
+        config={"responsive": True, "modeBarButtonsToRemove": ["toImage"]},   # download via the "Download figure (PNG)" button
         #config={"displayModeBar": False},
         style={"height": height, 
                #"width": "50vw",
                },
     )
+
+
+# ---------------------------------------------------------------------------
+# "Download figure (PNG)" buttons in the "Examine measure domains" and "Examine
+# individual measures" pop-ups. The download runs in the browser, in
+# assets/download_figure.js (function figures.download), which maps each button to
+# its graph and file name.
+# ---------------------------------------------------------------------------
+for _button in ['dl-domain-ts', 'dl-measure-ts', 'dl-trend', 'dl-funnel']:
+    clientside_callback(ClientsideFunction(namespace='figures', function_name='download'),
+                        Output(_button, 'title'),      # nothing is changed; an output is required
+                        Input(_button, 'n_clicks'),
+                        State(_button, 'id'),
+                        prevent_initial_call=True)
+
+
+@callback(
+    Output("domain-ts-hidden", "data"),
+    Input("domain-ts-graph", "restyleData"),
+    [State("domain-ts-graph", "figure"),
+     State("domain-ts-hidden", "data")],
+    prevent_initial_call=True,
+)
+def update_domain_ts_hidden(restyle, fig, hidden):
+    """Record which domains are hidden in the "Scores across domains" time series after
+    a legend click, so update_domains_timeseries keeps them hidden when it redraws."""
+    if not restyle or not fig or 'visible' not in restyle[0]:
+        raise PreventUpdate
+    vis, idx = restyle[0]['visible'], restyle[1]
+    if not isinstance(vis, list):
+        vis = [vis] * len(idx)
+    labels = [t.get('meta') for t in fig.get('data', [])]
+    hidden = set(hidden or [])
+    for v, i in zip(vis, idx):
+        if i < len(labels) and labels[i]:
+            (hidden.discard if v is True else hidden.add)(labels[i])
+    return sorted(hidden)
 
 
 @callback(
@@ -2869,12 +3012,14 @@ def _join(names):
 
 
 def _executive_summary(res, pnum, cur_yr):
-    """Sentences giving the gist of parts 1 (retired, then new measures)."""
+    """Items giving the gist of part 1 (retired, then new measures). The retired-measure
+    sentences form one item: the first sentence, with any others as bullets under it."""
     sentences = []
     for kind in ['retired', 'new']:
         g = res[kind]
         if not g['measures']:
             continue
+        start = len(sentences)
         word = "retired" if kind == 'retired' else "new"
         if kind == 'new':
             if not g['rows']:
@@ -2888,10 +3033,10 @@ def _executive_summary(res, pnum, cur_yr):
                 continue
             one = len(names) == 1
             if kind == 'retired' and well:
-                sentences.append("Losing " + _join(names) + " hurt the summary score because the hospital "
+                sentences.append("Losing " + _join(names) + " likely hurt the summary score because the hospital "
                                  "historically did well on " + ("it." if one else "them."))
             elif kind == 'retired':
-                sentences.append("Losing " + _join(names) + " helped the summary score because the hospital "
+                sentences.append("Losing " + _join(names) + " likely helped the summary score because the hospital "
                                  "historically did not do well on " + ("it." if one else "them."))
             elif well:
                 sentences.append("Adding " + _join(names) + " (" + ("a new measure" if one else "new measures") +
@@ -2902,6 +3047,8 @@ def _executive_summary(res, pnum, cur_yr):
         if not g['rows']:
             sentences.append("It had no scores on the " + word + " measures, so " +
                              ("losing" if kind == 'retired' else "adding") + " them likely had little effect.")
+        if kind == 'retired' and len(sentences) - start > 1:
+            sentences[start:] = [(sentences[start], sentences[start + 1:])]
     return sentences
 
 
@@ -2909,7 +3056,7 @@ REPORT_TABLE_MAX_ROWS = 5         # more rows than this -> table scrolls vertica
 REPORT_TABLE_SCROLL_HEIGHT = '350px'   # height of a scrolling table (about 5 rows); tune by eye
 
 
-def _report_table(data):
+def _report_table(data, conditional=None):
     """Table for the Explain report. With more than REPORT_TABLE_MAX_ROWS rows it scrolls
     vertically, with the column labels frozen at the top. The labels are frozen with CSS
     (position: sticky) rather than Dash's fixed_rows, which makes tables with wrapped,
@@ -2922,9 +3069,71 @@ def _report_table(data):
         data=data,
         columns=[{'name': c, 'id': c} for c in data[0].keys()],
         style_cell={'textAlign': 'left', 'whiteSpace': 'normal', 'height': 'auto', 'padding': '5px'},
+        style_data_conditional=conditional or [],
         **DARK_TABLE_STYLE,
         **extra,
     )
+
+
+# Background colors for national percentiles (white text): 0-25, 26-50, 51-75, 76-100.
+PERCENTILE_COLORS = [(0, 25, 'red'), (25, 50, '#ff9999'), (50, 75, '#aad5aa'), (75, 100, 'green')]
+
+
+_RDYLGN = [tuple(int(v) for v in re.findall(r'\d+', c)) for c in px.colors.diverging.RdYlGn]
+
+
+def _rdylgn(t):
+    """Background and text colors at position t (0 = dark red, 0.5 = yellow, 1 = dark
+    green) on the RdYlGn colormap, by linear interpolation. Text is black on light
+    backgrounds and white on dark ones."""
+    t = min(max(t, 0.0), 1.0) * (len(_RDYLGN) - 1)
+    i = min(int(t), len(_RDYLGN) - 2)
+    f = t - i
+    rgb = [round(a + (b - a) * f) for a, b in zip(_RDYLGN[i], _RDYLGN[i + 1])]
+    light = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2] > 150
+    return 'rgb({}, {}, {})'.format(*rgb), ('black' if light else 'white')
+
+
+def _change_colors(values, column):
+    """Conditional styles coloring `column` by row: negative values from dark red (most
+    negative in the table) to yellow (0); positive from yellow to dark green (most
+    positive in the table). Missing values (None/NaN) are left uncolored."""
+    nums = [v for v in values if v is not None and pd.notna(v)]
+    scale = max([abs(v) for v in nums], default=0)
+    out = []
+    for i, v in enumerate(values):
+        if v is None or pd.isna(v) or scale == 0:
+            continue
+        bg, fg = _rdylgn(0.5 + v / (2 * scale))
+        out.append({'if': {'row_index': i, 'column_id': column}, 'backgroundColor': bg, 'color': fg})
+    return out
+
+
+def _range_colors(data, columns, lo, hi):
+    """Conditional styles coloring `columns` of table rows `data` on RdYlGn over one shared
+    range: lo = dark red, midpoint = yellow, hi = dark green. Non-numeric cells (e.g.,
+    'none') are left uncolored."""
+    out = []
+    for i, row in enumerate(data):
+        for c in columns:
+            v = row.get(c)
+            if isinstance(v, (int, float)) and pd.notna(v):
+                bg, fg = _rdylgn((v - lo) / (hi - lo))
+                out.append({'if': {'row_index': i, 'column_id': c}, 'backgroundColor': bg, 'color': fg})
+    return out
+
+
+def _percentile_colors(columns):
+    """Conditional styles coloring the cells of `columns` by percentile (integer values;
+    cells such as 'No score' are left uncolored)."""
+    out = []
+    for c in columns:
+        for lo, hi, color in PERCENTILE_COLORS:
+            query = ('{' + c + '} <= ' + str(hi)) if lo == 0 else \
+                    ('{' + c + '} > ' + str(lo) + ' && {' + c + '} <= ' + str(hi))
+            out.append({'if': {'column_id': c, 'filter_query': query},
+                        'backgroundColor': color, 'color': 'white'})
+    return out
 
 
 def _explain_measure_group(hospital, group, kind, prev_yr, cur_yr, pnum):
@@ -3009,7 +3218,9 @@ def _effect_sentences(rows, kind, worsened, pnum, prev_yr, cur_yr, detail=False)
             subject = "Adding " + names
         else:
             noun = "score" if len(rs) == 1 else "scores"
-            subject = ("Worsening " + noun + " for " if worsened else "Improved " + noun + " for ") + names
+            subject = ("worsening " + noun + " for " if worsened else "improved " + noun + " for ") + names
+            # part 2 rows are a subset (moved 10+ national percentile points): say which
+            subject = ("Of these " + str(len(rows)) + ", " + subject) if len(rows) > 1 else subject[0].upper() + subject[1:]
         out.append(subject + (" " if len(rs) == 1 else " each ") + how + " " +
                    ("its" if len(rs) == 1 else "their") + " domain percentile by " + str(pts) +
                    " or more points, " + result + " the summary score.")
@@ -3051,8 +3262,9 @@ def _part2_sentences(rows, worsened, pnum, prev_yr, cur_yr):
     moved_n = c['same_dir_good'] + c['same_dir_poor']
     part2_n = c['same_dir_good'] if worsened else c['same_dir_poor']
     moved = "worsened" if worsened else "improved"
-    hist = "it historically did well on" if worsened else "it historically did not do well on"
-    first = ("Of its " + str(both) + " " + ("measure" if both == 1 else "measures") + " used in both " +
+    hist = ("that the hospital historically did well on" if worsened
+            else "that the hospital historically did not do well on")
+    first = ("Of " + str(both) + " " + ("measure" if both == 1 else "measures") + " reported in both " +
              _yl(prev_yr) + " and " + _yl(cur_yr) + ", ")
     if moved_n == 0:
         first += "none " + moved + "."
@@ -3062,7 +3274,23 @@ def _part2_sentences(rows, worsened, pnum, prev_yr, cur_yr):
         first += str(moved_n) + " " + moved + (", not a measure " if moved_n == 1 else ", none of them measures ") + hist + "."
     else:
         first += str(moved_n) + " " + moved + ", including " + str(part2_n) + " " + hist + "."
-    return [first] + _effect_sentences(rows, 'part2', worsened, pnum, prev_yr, cur_yr)
+    out = [first]
+    if part2_n:
+        # rows = the part 2 measures that moved NATIONAL_POINTS or more in national percentile
+        k, pts = len(rows), explain.NATIONAL_POINTS
+        verb = "fell" if worsened else "rose"
+        level = " by " + str(pts) + " or more percentile points at the national level"
+        move = " " + verb + level
+        if part2_n == 1:
+            out.append("That measure" + (move + "." if k else " did not " + ("fall" if worsened else "rise") +
+                                         level + "."))
+        elif k == 0:
+            out.append("None of these " + str(part2_n) + move + ".")
+        elif k == part2_n:
+            out.append("All " + str(k) + move + ".")
+        else:
+            out.append("Of these " + str(part2_n) + ", " + str(k) + move + ".")
+    return out + _effect_sentences(rows, 'part2', worsened, pnum, prev_yr, cur_yr)
 
 
 def _explain_part2(rows, prev_yr, cur_yr, worsened, pnum):
@@ -3084,7 +3312,9 @@ def _explain_part2(rows, prev_yr, cur_yr, worsened, pnum):
              'Domain percentile with its ' + prev_lab + ' score': pct(r['pct_kept']),
              'Domain percentile with its ' + cur_lab + ' score': pct(r['pct_actual']),
              'Hurt or Helped': 'Hurt' if worsened else 'Helped'} for r in rows]
-    out.append(_report_table(data))
+    # Both national-percentile columns share the 0-100 range, so their colors are comparable
+    nat_cols = ['National percentile on the measure, ' + prev_lab, 'National percentile on the measure, ' + cur_lab]
+    out.append(_report_table(data, _range_colors(data, nat_cols, 0, 100)))
     out.append(html.P("National percentile on the measure: the hospital's percentile on that measure among "
                       "all hospitals with a score on it that year. "
                       "Domain percentile: the hospital's percentile in the measure's domain in " + cur_lab +
@@ -3169,10 +3399,11 @@ def _part3_summary(moved, rows, worsened, pnum, prev_yr, cur_yr):
                 "hospitals of similar volume typically do."]
     c, pts, effect = _chance_effect(within, pnum, prev_yr, cur_yr)
     same_dir = pd.notna(c) and ((c < 0) if worsened else (c > 0))
-    general = ("Chance may explain part of " + target + "." if same_dir and pts >= explain.EFFECT_POINTS
-               else "Chance is unlikely to explain " + target + ".")
-    return [general + " " + _for_group(within, len(moved), "the " + _n(len(moved), "measure") + " that " + verb) +
-            ", the change was within the normal range for hospitals of similar volume; " + effect]
+    general = ("so chance may explain part of " + target + "." if same_dir and pts >= explain.EFFECT_POINTS
+               else "so chance is unlikely to explain " + target + ".")
+    return [_for_group(within, len(moved), "the " + _n(len(moved), "measure") + " that " + verb) +
+            ", the change was within the normal range for hospitals of similar volume; " +
+            effect.rstrip('.') + ", " + general]
 
 
 def _explain_part3(moved, rows, worsened, pnum, prev_yr, cur_yr):
@@ -3184,9 +3415,10 @@ def _explain_part3(moved, rows, worsened, pnum, prev_yr, cur_yr):
         return out
 
     order = {True: 0, False: 1, None: 2}
-    data = []
+    data, changes = [], []
     for r in sorted(rows, key=lambda r: order[r['within']]):
         has = r['within'] is not None
+        changes.append(r['change'] if has else None)
         data.append({'Measure': r['label'],
                      'Volume measured as': r['den_label'],
                      prev_lab + ' volume': f"{r['den_prev']:,.0f}" if pd.notna(r['den_prev']) else 'none',
@@ -3194,11 +3426,87 @@ def _explain_part3(moved, rows, worsened, pnum, prev_yr, cur_yr):
                      'Change in standardized score': f"{r['change']:+.2f}" if has else 'n/a',
                      'Normal range, similar volume': f"{r['lo']:+.2f} to {r['hi']:+.2f}" if has else 'n/a',
                      'Within normal range?': {True: 'Yes', False: 'No', None: 'n/a'}[r['within']]})
-    out.append(_report_table(data))
+    out.append(_report_table(data, _change_colors(changes, 'Change in standardized score')))
     out.append(html.P("Normal range: the middle 95% of changes in standardized score from " + prev_lab + " to " +
                       cur_lab + " among the hospitals with the most similar " + cur_lab + " volume (about 50). "
                       "Same method as the Score vs. volume plot.", style={'fontSize': 14, 'margin-top': '15px'}))
     return out
+
+
+def _part4_summary(reduction, pnum, cur_yr):
+    """Executive summary item for part 4. Names the hospital's Safety of Care measures
+    below the national average in cur_yr (standardized score below 0, the national
+    mean), lowest national percentile first; more than NAME_LIMIT -> the lowest
+    NAME_LIMIT are named after 'led by'."""
+    before, after = reduction
+    text = ("The Safety of Care score lowered the star rating from " + str(before) +
+            " to " + str(after))
+    below = []
+    for m in explain.safety_measures(pnum, cur_yr):
+        score = explain.measure_history(pnum, m, cur_yr, cur_yr)[cur_yr]
+        if score < 0:
+            below.append((explain.measure_percentile(pnum, m, cur_yr), score, m))
+    if not below:
+        return [text + "."]
+    below.sort()
+    names = [_short_name(m) for _, _, m in below]
+    text += ", and was driven by " + _n(len(names), "measure") + " below the national average"
+    if len(names) <= NAME_LIMIT:
+        return [text + ": " + _join(names) + "."]
+    return [text + ", led by " + _join(names[:NAME_LIMIT]) + "."]
+
+
+def _explain_part4(hospital, reduction, pnum, prev_yr, cur_yr):
+    """Report section for part 4: star reduction due to the Safety of Care score."""
+    prev_lab, cur_lab = _yl(prev_yr), _yl(cur_yr)
+    before, after = reduction
+    name = hospital.rsplit(' (', 1)[0]
+    scored = explain.safety_measures(pnum, cur_yr)
+    used = explain.safety_measures_used(cur_yr)
+    missing = [m for m in used if m not in scored]
+    text = (name + "'s Safety of Care score was in the bottom quarter, dropping its rating from " +
+            str(before) + " stars to " + str(after) + ".")
+    if missing:
+        text += (" The hospital has no " + cur_lab + " score on " + str(len(missing)) + " of the " +
+                 _n(len(used), "Safety measure") + ".")
+    out = [html.H5("4. Safety of Care star reduction", style={'color': 'white'}), html.P(text)]
+
+    d = main_df[(main_df['Release year'] == cur_yr) & (main_df['Facility ID'] == pnum)]
+    pct = lambda v: int(round(v)) if pd.notna(v) else 'No score'
+    data = []
+    for m in scored + missing:   # measures with no score in cur_yr listed last
+        predicted = 'N/A'
+        if m.startswith('HAI_'):
+            obs = _observed_infections(d, m).iloc[0]
+            pred = d[m + '_DEN_PRED'].iloc[0]
+            observed = f"{obs:,.0f}" if pd.notna(obs) else 'N/A'
+            predicted = f"{pred:,.2f}" if pd.notna(pred) else 'N/A'
+        else:
+            col = DEN_COLUMNS.get(m, [(None, None, 0)])[0][0]
+            v = d[col].iloc[0] if col in d.columns else np.nan
+            observed = f"{v:,.0f}" if pd.notna(v) else 'N/A'
+        data.append({'Measure': explain.MEASURE_INFO[m][0],
+                     'Observed cases': observed,
+                     'Predicted cases': predicted,
+                     'National percentile (' + prev_lab + ')': pct(explain.measure_percentile(pnum, m, prev_yr)),
+                     'National percentile (' + cur_lab + ')': (pct(explain.measure_percentile(pnum, m, cur_yr))
+                                                               if m in scored else 'No score')})
+    if data:
+        out.append(_report_table(data, _percentile_colors(['National percentile (' + prev_lab + ')',
+                                                           'National percentile (' + cur_lab + ')'])))
+    out.append(html.P("In " + cur_lab + ", hospitals with at least 3 Safety measures and a Safety of Care "
+                      "score in the bottom quarter (lowest 25%) lose one star, but never drop below 1 star.",
+                      style={'fontSize': 14, 'margin-top': '15px'}))
+    return out
+
+
+def _summary_li(item):
+    """Executive-summary list item: a sentence, or (sentence, [sentences]) with the
+    sentences as bullets under it."""
+    if isinstance(item, str):
+        return html.Li(item)
+    text, subs = item
+    return html.Li([text] + ([html.Ul([_summary_li(b) for b in subs])] if subs else []))
 
 
 @callback(
@@ -3210,6 +3518,8 @@ def _explain_part3(moved, rows, worsened, pnum, prev_yr, cur_yr):
     Output("explain-part2", "style"),
     Output("explain-part3", "children"),
     Output("explain-part3", "style"),
+    Output("explain-part4", "children"),
+    Output("explain-part4", "style"),
     Input("hospital-select1b", "value"),
 )
 def update_explain_status(hospital):
@@ -3230,7 +3540,7 @@ def update_explain_status(hospital):
     missing = [_yl(y) for y, v in [(prev_yr, prev), (cur_yr, cur)] if pd.isna(v)]
     if missing:
         return header, (hospital + " has no summary score for " + " or ".join(missing) +
-                        ", so changes in its performance cannot be explained."), [], hidden, [], hidden, [], hidden
+                        ", so changes in its performance cannot be explained."), [], hidden, [], hidden, [], hidden, [], hidden
 
     change = cur - prev
     if change > 0:
@@ -3248,17 +3558,25 @@ def update_explain_status(hospital):
     ]
     res = explain.measure_set_change(pnum, prev_yr, cur_yr)
     summary_items = _executive_summary(res, pnum, cur_yr)
+    # Part 4 is shown whether or not the summary score changed
+    part4, part4_style = [], hidden
+    reduction = explain.STAR_REDUCTION.get(pnum)
+    if reduction is not None:
+        summary_items = _part4_summary(reduction, pnum, cur_yr) + summary_items
+        part4, part4_style = _explain_part4(hospital, reduction, pnum, prev_yr, cur_yr), EXPLAIN_SECTION_STYLE
     part2, part2_style = [], hidden
     part3, part3_style = [], hidden
     if change != 0:
         worsened = change < 0
         rows2 = explain.measure_score_change(pnum, prev_yr, cur_yr, worsened=worsened)
         moved, rows3 = explain.volume_rows(pnum, prev_yr, cur_yr, worsened, DEN_COLUMNS)
-        summary_items = (_part2_sentences(rows2, worsened, pnum, prev_yr, cur_yr) +
+        # Part 2 is one numbered item: its opening sentence, with the rest as bullets under it
+        p2 = _part2_sentences(rows2, worsened, pnum, prev_yr, cur_yr)
+        summary_items = ([(p2[0], p2[1:])] +
                          _part3_summary(moved, rows3, worsened, pnum, prev_yr, cur_yr) + summary_items)
         part2, part2_style = _explain_part2(rows2, prev_yr, cur_yr, worsened, pnum), EXPLAIN_SECTION_STYLE
         part3, part3_style = _explain_part3(moved, rows3, worsened, pnum, prev_yr, cur_yr), EXPLAIN_SECTION_STYLE
     status += [html.H6("Executive summary", style={'color': 'white', 'font-weight': 'bold', 'margin-top': '15px'}),
-               html.Ol([html.Li(t) for t in summary_items])]
+               html.Ol([_summary_li(t) for t in summary_items])]
     return (header, status, _explain_part1(hospital, res, prev_yr, cur_yr, pnum), EXPLAIN_SECTION_STYLE,
-            part2, part2_style, part3, part3_style)
+            part2, part2_style, part3, part3_style, part4, part4_style)

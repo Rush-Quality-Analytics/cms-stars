@@ -7,7 +7,7 @@ from scipy.stats import percentileofscore
 from functools import lru_cache
 
 import features
-from app_data import main_df, what_if_df_2026, what_if_df_2027
+from app_data import main_df, what_if_df_2026, what_if_df_2027, month, year
 
 # Measure columns used by the what-if engine in each year
 WHATIF_DATA = {2026: what_if_df_2026, 2027: what_if_df_2027}
@@ -20,6 +20,24 @@ MEASURE_INFO = {}
 for _d in DOMAINS:
     for _m, _lab in zip(features.feature_dict[_d], features.feature_dict[_d + ' labels']):
         MEASURE_INFO[_m] = (_lab, _d)
+
+
+# Part 4: hospitals predicted to lose one star in the predicted year because of their
+# Safety of Care domain score. PROVIDER_ID is read as text and converted to the
+# 'Facility ID' format, as in the data-processing code: the imputed '666666' suffix of
+# VHA hospitals is replaced with their original 'F' suffix, then leading zeros are
+# restored to 6 characters. Values: (star before the reduction, predicted star).
+def _provider_id(p):
+    p = str(p)
+    if '666666' in p:
+        p = p[:-6] + 'F'
+    return p.zfill(6)
+
+
+_reduction = pd.read_csv('dataframe_data/Hospitals_With_Star_Reduction_' + year + month + '.csv',
+                         dtype={'PROVIDER_ID': str})
+STAR_REDUCTION = {_provider_id(pid): (int(before), int(after)) for pid, before, after in
+                  zip(_reduction['PROVIDER_ID'], _reduction['original_star'], _reduction['star_2027'])}
 
 
 def _measures(yr):
@@ -72,6 +90,11 @@ def _rows(pnum, measures, first_yr, last_yr):
 # A new measure counts as helping (hurting) when including it raises (lowers) the
 # hospital's percentile in the measure's domain by at least this many points.
 EFFECT_POINTS = 10
+
+# Part 2: a measure must rise (improved hospital) or fall (worsened hospital) by at
+# least this many points in national percentile on the measure to be included.
+# Smaller moves are not treated as real improvement or worsening.
+NATIONAL_POINTS = 10
 
 
 def domain_percentile(pnum, domain, yr, leave_out=(), replace=()):
@@ -137,6 +160,8 @@ def measure_score_change(pnum, prev_yr, cur_yr, worsened):
     did well on (average standardized score, first year..prev_yr, above 0) whose
     standardized score fell from prev_yr to cur_yr. For an improved hospital: those
     it historically did not do well on (average at or below 0) whose score rose.
+    Only measures whose national percentile (rounded, as shown) fell (worsened) or
+    rose (improved) by NATIONAL_POINTS or more are kept.
     Effect: the hospital's cur_yr domain percentile with its actual cur_yr score vs.
     with its prev_yr standardized score kept (capped to the cur_yr range of that
     measure). 'Hurt' (worsened) if 10+ points lower; 'Helped' (improved) if 10+
@@ -156,6 +181,12 @@ def measure_score_change(pnum, prev_yr, cur_yr, worsened):
             continue
         if not worsened and not (avg <= 0 and cur_s > prev_s):
             continue
+        nat_prev, nat_cur = measure_percentile(pnum, m, prev_yr), measure_percentile(pnum, m, cur_yr)
+        if pd.isna(nat_prev) or pd.isna(nat_cur):
+            continue
+        nat_move = round(nat_cur) - round(nat_prev)
+        if (-nat_move if worsened else nat_move) < NATIONAL_POINTS:
+            continue
         col = 'std_' + m
         kept = float(np.clip(prev_s, cur_df[col].min(), cur_df[col].max()))
         domain = MEASURE_INFO[m][1]
@@ -169,8 +200,8 @@ def measure_score_change(pnum, prev_yr, cur_yr, worsened):
         label = MEASURE_INFO[m][0]
         rows.append({'measure': m, 'label': label, 'domain': domain, 'average': avg,
                      'prev': prev_s, 'cur': cur_s, 'kept': kept, 'pct_kept': pct_kept,
-                     'nat_prev': measure_percentile(pnum, m, prev_yr),
-                     'nat_cur': measure_percentile(pnum, m, cur_yr),
+                     'nat_prev': nat_prev,
+                     'nat_cur': nat_cur,
                      'pct_actual': pct_actual, 'change': change, 'effect': effect})
     return rows
 
@@ -311,6 +342,17 @@ def measure_accounting(pnum, prev_yr, cur_yr, worsened):
     assert sum(counts.values()) == len(scored)
     counts['total'] = len(scored)
     return counts
+
+
+def safety_measures(pnum, yr):
+    """Safety of Care measures used in yr on which the hospital has a score."""
+    return [m for m in ENGINE_DOMAINS['Safety of Care']
+            if m in _measures(yr) and measure_history(pnum, m, yr, yr)]
+
+
+def safety_measures_used(yr):
+    """All Safety of Care measures used in yr."""
+    return [m for m in ENGINE_DOMAINS['Safety of Care'] if m in _measures(yr)]
 
 
 def measure_percentile(pnum, m, yr):
